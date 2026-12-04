@@ -1,19 +1,19 @@
 # 🧩 SKILL_MODULE_ABI v2.1 — Universal Skill & Module Specification (AnD os v1.1.0)
 
-> 💡 **TL;DR:** Canonical Application Binary Interface (ABI) for all 50 system skills in AnD os. Standardizes execution contracts, declarative reference extraction, pipeline chaining, and atomic registration across the 9 logical islands.
+> 💡 **TL;DR:** Canonical Application Binary Interface (ABI) for all system skills in AnD os (count is SSoT: `and_os/etc/system.json` `skills_count`). Standardizes execution contracts, declarative reference extraction, pipeline chaining, and atomic registration across the 9 logical islands.
 > 📅 **Revision Date:** 2026-11-18 | **Status:** CANONICAL | **Rule Alignment:** Rules #16, #40, #42, #50, #51, #54, #55
 > **Relationship:** this document is the full reference (SSoT, `and_os/etc/`). The compact lint-enforced subset — validated by `skill-creator/scripts/validate_skill.py` — is mirrored at `and_os/lib/skills/skill-creator/references/SKILL_MODULE_ABI_SPEC.md`; keep both in sync on any ABI change.
 
 ---
 
-## 🏛️ 1. Conceptual Framework & Dual Modality
+## 🏛️ 1. Conceptual Framework & Modality
 
-Every skill residing in `and_os/lib/skills/<name>/` functions as a recognized system module with one of two primary operational modalities:
+Every skill residing in `and_os/lib/skills/<name>/` functions as a recognized system module with one of three primary operational modalities:
 
 Modality describes **what the skill module itself owns**; engine linkage lives in `and_os/etc/SKILL_BINDINGS.json` (the `engine:` field there is a binding, not a modality).
 
 1. **`EXECUTABLE_ENGINE` (Active Computation):**
-   - Owns executable logic: Python scripts in `and_os/lib/skills/<name>/scripts/` (must then ship a `scripts/canary.py` smoke probe, <500 ms) or a dedicated runner declared via the frontmatter `engine:` field.
+   - Owns executable logic: Python scripts in `and_os/lib/skills/<name>/scripts/` (must then ship a `scripts/canary.py` smoke probe, <500 ms) or a dedicated runner declared via the frontmatter `engine:` field. Facade-bound skills without local `scripts/` are exempt from the local canary: their `probe_cmd` against the bound `and_os/bin/` engine is the smoke canary.
    - Executes deterministic data transformations, API caching, file I/O, or rendering.
    - Must expose standard CLI flags: `--json`, `--out`, `--help`.
    - Exit code `0` strictly signals success. Output on stdout should be machine-readable when `--json` is supplied.
@@ -25,6 +25,12 @@ Modality describes **what the skill module itself owns**; engine linkage lives i
    - May be facade-bound to a shared `and_os/bin/` engine via `SKILL_BINDINGS.json` without changing its modality (e.g. `ftrack-sync` → `and_os/bin/ftrack_sync.py`).
    - Contains a rich `references/` directory organized by topical headers.
    - Example: `negotiation`, `health-hub`, `ai-rule`, `story-dev`, `ftrack-sync` (engine-bound).
+
+3. **`PROCEDURAL_AUTOMATION` (External Toolchain Protocol; 26.11, 9-island resync):**
+   - Step-by-step procedural protocols that drive an EXTERNAL toolchain (Xcode/iOS: `swift`, `xcodebuild`, `xcrun simctl`) bound via the `facade_binding` field (e.g. `xcode_builder`).
+   - Owns no local `scripts/` or `references/`: the executable contract lives in the bound external engine, and the skill folder stays stateless (Rule #50).
+   - Frontmatter must still carry the full ABI contract (`probe_cmd`, `domain`, `island` 1..9, `context_tier`).
+   - Example: `ios-game-builder` (Island 9: Mobile App & Game Engineering).
 
 ---
 

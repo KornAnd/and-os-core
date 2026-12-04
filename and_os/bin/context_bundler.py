@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Task Context Bundler & Output Trimming Utility
-AnD os v1.2.0 - Think in Code Context Squeezer
+AnD os v1.7.0 - Think in Code Context Squeezer
 
 Collects minimum sufficient context for tasks (signatures, decisions, status)
 without reading full multi-megabyte files into LLM memory.

@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True  # Rule #71: no bytecode leaks from entrypoints.
 import shutil
 import argparse
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 PULSAR_ROOT = os.getenv("PULSAR_ROOT", os.path.expanduser("./pulsar"))
 PULSAR_APPS = os.getenv("PULSAR_APPS", os.path.expanduser("~/Pulsar_Apps"))
 

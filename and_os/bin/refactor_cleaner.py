@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-refactor_cleaner.py - Safe Refactoring and Dead Code Cleaner for AnD os v1.2.0.
+refactor_cleaner.py - Safe Refactoring and Dead Code Cleaner for AnD os v1.7.0.
 Analyzes Python & Swift ASTs for unused functions, dead code branches and orphan files.
 Conforms strictly to Rule #53 (Safe Deletion via .trash/ with audit log in DELETION_LOG.md).
 

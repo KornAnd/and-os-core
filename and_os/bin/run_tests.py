@@ -36,9 +36,16 @@ UnboundLocalError) stayed red while the suite reported green. Every app
 that ships a tests/ directory is now a collection root.
 
 Usage:
-  run_tests.py                full suite, quiet (single pytest process)
-  run_tests.py <path> ...     targeted test files (passed through to pytest)
-  run_tests.py -v             verbose (any unknown argument is forwarded)
+  run_tests.py                full suite, quiet (two isolated pytest
+                              processes: app/test zone + kernel zone)
+  run_tests.py <path> ...     targeted test files (single pytest process)
+  run_tests.py -v             verbose (any argument is forwarded as-is)
+
+  A11 (23.11): a flag argument without file paths (e.g. bare "-q") enters
+  targeted mode with NO collection roots — pytest then collects the whole
+  Vault in ONE process, which re-triggers the P11 top-level "core"
+  package collision (server.py vs kernel core). Never mix flags with no
+  paths; the no-argument invocation is the only full-suite entrypoint.
 """
 
 import glob

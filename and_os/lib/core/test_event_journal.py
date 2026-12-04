@@ -1,30 +1,49 @@
 """
 test_event_journal.py — Comprehensive Unit Tests for C4B Canonical Event Journal
-AnD os v1.2.0 — Core Architecture Verification
+AnD os v1.7.0 — Core Architecture Verification
 """
 
 import os
 import json
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
+from and_os.lib.core import bus
 from and_os.lib.core.bus import (
     emit_event,
     get_recent_events,
-    clear_events,
     BUS_FILE,
     LOCK_FILE,
 )
+
+_ORIG_BUS_FILE = BUS_FILE
+_ORIG_LOCK_FILE = LOCK_FILE
 
 
 class TestEventJournal(unittest.TestCase):
 
     def setUp(self):
-        clear_events()
+        # 26.11 core audit s6: redirect the journal to a temp file —
+        # the production events.jsonl must never be truncated by unit
+        # tests (Rule #72: the test is not a declared writer of the
+        # production channel).
+        self._tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jsonl")
+        self._tmp.close()
+        bus.BUS_FILE = self._tmp.name
+        bus.LOCK_FILE = self._tmp.name + ".lock"
 
     def tearDown(self):
-        clear_events()
+        bus.BUS_FILE = _ORIG_BUS_FILE
+        bus.LOCK_FILE = _ORIG_LOCK_FILE
+        for p in (self._tmp.name, self._tmp.name + ".lock"):
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except OSError as err:
+                # Loud, not silent (silent-except budget, C15).
+                sys.stderr.write(f"[test_event_journal] Notice tmp cleanup {p}: {err}\n")
 
     def test_emit_and_read_event(self):
         """Emits an event and verifies canonical envelope structure."""

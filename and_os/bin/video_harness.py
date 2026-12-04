@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 video_harness.py — Autonomous technical QC validator for video and passes (Video E2E Harness).
-AnD os v1.2.0 — Island 7 & 5 (Pulsar & CG Production).
+AnD os v1.7.0 — Island 7 & 5 (Pulsar & CG Production).
 
 Provides end-to-end technical control of shot pipeline artifacts:
 1. Validation of raw playblasts (Blender Viewport Playblast) and depth video passes.
@@ -18,7 +18,7 @@ import json
 import subprocess
 from typing import Dict, Any, Optional
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 def get_ffprobe_bin() -> str:
     """Resolves ffprobe binary path across standard and Homebrew locations."""

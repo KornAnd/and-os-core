@@ -82,7 +82,7 @@ def create_manifest_snapshot(comment="") -> str:
     return target_backup_dir
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="APFS & Core State Snapshot Manager (AnD os v1.2.0)")
+    parser = argparse.ArgumentParser(description="APFS & Core State Snapshot Manager (AnD os v1.7.0)")
     parser.add_argument("action", choices=["create", "list", "micro"], help="Snapshot action")
     parser.add_argument("--comment", "-m", type=str, default="", help="Snapshot description")
     args = parser.parse_args()

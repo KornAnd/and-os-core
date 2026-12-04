@@ -1,6 +1,6 @@
 """
 root_config.py — Hermetic Root Discovery & Environment Resolver
-AnD os v1.2.0 — Core Architecture Layer (Unix-Grade Path & Config Grounding)
+AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Path & Config Grounding)
 
 Defines:
   - resolve_vault_root(): Discovers Vault root strictly by marker files (SYSTEM.md, system.json, and_os/).
@@ -47,16 +47,17 @@ def resolve_vault_root() -> str:
     """
     Deterministically resolves the Vault root directory.
     Priority:
-      1. Explicit AND_ROOT environment variable (must be valid or fails closed).
+      1. Explicit AND_VAULT_ROOT environment variable (canonical; the
+         AND_ROOT compat alias is honored next, same validation).
       2. Upward directory traversal starting from this file looking for markers.
       3. Fail closed with RootResolutionError.
     """
-    env_root = os.getenv("AND_ROOT")
+    env_root = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT")
     if env_root:
         norm = os.path.abspath(env_root)
         if not is_valid_vault_root(norm):
             raise RootResolutionError(
-                f"Explicit AND_ROOT='{env_root}' is invalid: missing required markers {VAULT_MARKERS}."
+                f"Explicit vault-root env override='{env_root}' is invalid: missing required markers {VAULT_MARKERS}."
             )
         return norm
 
@@ -142,10 +143,10 @@ def get_system_version(vault_root: Optional[str] = None) -> str:
         try:
             with open(manifest, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            return data.get("version", "1.2.0")
+            return data.get("version", "1.7.0")
         except (json.JSONDecodeError, OSError) as err:
             sys.stderr.write(f"[root_config] Notice reading {manifest}: {err}\n")
-    return "1.2.0"
+    return "1.7.0"
 
 
 def get_system_release(vault_root: Optional[str] = None) -> dict:
@@ -159,7 +160,7 @@ def get_system_release(vault_root: Optional[str] = None) -> dict:
                 data = json.load(f)
             return {
                 "name": data.get("name", "AnD os"),
-                "version": data.get("version", "1.2.0"),
+                "version": data.get("version", "1.7.0"),
                 "status": data.get("status", "PRODUCTION_RELEASE"),
                 "manifest_version": data.get("manifestVersion", "1.0.0"),
                 "rules_count": data.get("rulesCount", 66),
@@ -167,4 +168,4 @@ def get_system_release(vault_root: Optional[str] = None) -> dict:
             }
         except (json.JSONDecodeError, OSError) as err:
             sys.stderr.write(f"[root_config] Notice reading release {manifest}: {err}\n")
-    return {"name": "AnD os", "version": "1.2.0", "status": "UNKNOWN", "root": root}
+    return {"name": "AnD os", "version": "1.7.0", "status": "UNKNOWN", "root": root}

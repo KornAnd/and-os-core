@@ -4,9 +4,9 @@ state_manager.py (v1.2.0) — Unified Domain State Manager (IPC Bus).
 Manages, persists, and reconciles lean JSON states across core domains:
   - health (metrics & active protocol, strict 7-day gate)
   - work_mars (Sprint production progress)
-  - work_kot (Post-production stage)
+  - work_kot (finishing stage)
   - ta_bu (Startup development status)
-  - finance (Read-only / Manual updates by Andrey only)
+  - finance (Read-only / Manual updates by the operator only)
 
 Usage:
   python3 state_manager.py --get health
@@ -23,7 +23,7 @@ import json
 import argparse
 from datetime import datetime
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 STATE_CACHE_PATH = os.path.join(VAULT_ROOT, "and_os/var/domain_states.json")
 
 DEFAULT_STATES = {
@@ -118,16 +118,19 @@ def auto_sync_states():
             allow_health_sync = True
 
     if allow_health_sync:
-        health_md = os.path.join(VAULT_ROOT, "Nero/profile/health/my/health.md")
+        # 26.11 (core audit s6): the live health status note carries an RU
+        # file name (unicode escapes per Rule #3; the on-disk note is RU).
+        health_md = os.path.join(VAULT_ROOT, "Nero/profile/health/my/"
+                                 "\u0437\u0434\u043e\u0440\u043e\u0432\u044c\u0435.md")
         h_data = extract_frontmatter(health_md)
         if h_data:
             states["health"]["status"] = h_data.get("status", states["health"].get("status", "STABLE"))
             states["health"]["last_updated"] = today_str
 
     # 2. Finance: STRICTLY MANUAL — AUTO-SYNC FORBIDDEN
-    # Finances are maintained by Andrey manually only. Any auto-update is blocked.
+    # Finances are maintained by the operator manually only. Any auto-update is blocked.
     if "finance" in states:
-        states["finance"]["auto_sync"] = "DISABLED (Manual updates only by Andrey)"
+        states["finance"]["auto_sync"] = "DISABLED (Manual updates only by the operator)"
 
     # 3. Work Mars (Dynamic update from production file)
     mars_md = os.path.join(VAULT_ROOT, "Nero/work/mars/mars.md")

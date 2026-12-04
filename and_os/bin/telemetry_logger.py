@@ -6,13 +6,18 @@ Appends validated records to and_os/lib/skills/telemetry.md without
 loading the whole file into the LLM context.
 
 Canonical task row (11 fields, contract: system-audit/references/metrics.md):
-  - DATE | MODE | skill | task | route(ok|manual) | ctx | iter | rework | result(new|reused) | K(+|-) | D(+|-)
+  - DATE | MODE | skill | task | route(ok|manual|missed) | ctx | iter | rework | result(new|reused) | K(+|-) | D(+|-)
 
 Auto-invocation rows (CLI invocations, not significant tasks) carry one
 extra trailing field:
   ... | invoke
 and are excluded from the task metrics (metrics 1-4, 7, 11) by the
 system-audit pipeline.
+
+The task description must not contain '|' — the journal's field
+delimiter; a raw pipe shifts the row's columns and corrupts the
+downstream metrics (audit 28.11, F3). build_row rejects it with a
+ValueError before any file I/O.
 
 Legacy alias values for --result (success, fail, completed, deployed,
 done, ok) normalize to "new" and force the invoke marker, so the
@@ -43,6 +48,67 @@ from and_os.lib.core.vault_safe_io import VaultSafeIOError, vault_safe_write
 VAULT_ROOT = _vroot
 TELEMETRY_PATH = os.path.join(VAULT_ROOT, "and_os", "lib", "skills", "telemetry.md")
 LOCK_PATH = os.path.join(VAULT_ROOT, "and_os", "var", "locks", "telemetry.lock")
+# 03.12 W-FIX3 (the operator GO): the journal is a bounded channel and the WRITER
+# enforces the bound. At COMPACT_AT entries the declared telemetry_compact
+# engine archives the oldest (KEEP_N 300 -> monthly archive,
+# move-never-delete) before the row is appended, so the suite-level growth
+# gate (test_data_growth_limits_1711: <= 700) can no longer be tripped by
+# wave activity (03.12 measured inflow ~450 entries/day of parallel waves
+# ran the 300-entry post-compaction journal into the 700 cap within a
+# session). Headroom: 700 - 650 = 50 rows (~10 min of daemon inflow). The
+# monthly cron (day 3) stays the secondary sweep.
+COMPACT_AT = 650
+
+
+def _auto_compact(content: str) -> str:
+    """W-FIX3 (03.12): writer-side enforcement of the bounded journal channel.
+
+    When the live entry count reaches COMPACT_AT, run the declared
+    telemetry_compact engine (KEEP_N 300 -> monthly archive,
+    move-never-delete) and return the refreshed journal content. The
+    call happens under the caller's flock, so the engine's atomic
+    journal rewrite and the subsequent row insert cannot interleave
+    with another writer.
+
+    Never raises: a missing or failing compaction engine degrades to
+    append-with-warning on stderr - the suite-level growth gate
+    (test_data_growth_limits_1711) then catches the overflow, so the
+    degradation cannot stay silent.
+    """
+    bin_dir = os.path.dirname(os.path.abspath(__file__))
+    if bin_dir not in sys.path:
+        sys.path.insert(0, bin_dir)
+    try:
+        import telemetry_compact as _tc
+    except ImportError as err:
+        sys.stderr.write(
+            "[telemetry_logger] notice: auto-compaction unavailable (%s); "
+            "appending without compaction\n" % err)
+        return content
+    entries = sum(1 for line in content.splitlines()
+                  if _tc.ENTRY_RE.match(line))
+    if entries < COMPACT_AT:
+        return content
+    try:
+        res = _tc.compact(VAULT_ROOT, keep_n=_tc.DEFAULT_KEEP_N, dry_run=False)
+        rel = _tc.retain_archives(
+            os.path.join(VAULT_ROOT, _tc.ARCHIVE_DIR_REL),
+            retain_months=_tc.ARCHIVE_RETAIN_MONTHS, dry_run=False)
+        if res.get("compacted"):
+            sys.stderr.write(
+                "[telemetry_logger] auto-compact: %s entries -> %s "
+                "(kept %s)\n" % (res["archived"], res["archive_path"],
+                                 res["kept"]))
+        for err in rel.get("errors", []):
+            sys.stderr.write(
+                "[telemetry_logger] auto-compact relocation: %s\n" % err)
+        return Path(TELEMETRY_PATH).read_text(encoding="utf-8")
+    except (OSError, ValueError) as err:
+        sys.stderr.write(
+            "[telemetry_logger] warning: auto-compaction failed (%s); "
+            "appending anyway (the growth gate will catch the overflow)\n"
+            % err)
+        return content
 FOOTER = "[[and_os/lib/skills/CONTEXT|← Наверх]]"
 # Canonical footer is path-qualified (audit 17.11 stage B): a bare
 # '[[CONTEXT|...]]' is ambiguous in the graph (63 CONTEXT.md files share
@@ -53,7 +119,22 @@ _FOOTER_VARIANTS = (FOOTER, "[[CONTEXT|← Наверх]]")
 
 MODES = ("QUICK", "WORK", "STRATEGIC", "SYSTEM")
 CTX_LEVELS = ("min", "work", "full", "compressed")
-ROUTES = ("ok", "manual")
+# The mode<->ctx budget. SSoT: rules.md Rule #11 (the mode budget table),
+# mirrored by the kernel validator (and_os/lib/health_grid/rules_probe.py:
+# CTX_BUDGET) - test_telemetry_contract_1811 pins the mirror in sync.
+# QUICK is absent on purpose: rules.md says QUICK «не логируется», so the
+# appender applies no ctx restriction to it (kernel behavior mirrored).
+# 03.12 W-FIX2 (the operator GO): the appender enforces its own contract on the
+# WRITER side. The L594 episode (03.12, the parallel AUDIT-HR-STUDIO wave)
+# wrote a SYSTEM line with ctx='full' that the suite-level validator
+# (test_telemetry_journal_integrity_2711) only caught at gate time - the
+# relabel was the operator's decision, documented in the 03.12 audit report.
+CTX_BUDGET = {
+    "WORK": {"min", "work"},
+    "STRATEGIC": {"work", "full"},
+    "SYSTEM": {"min", "work", "compressed"},
+}
+ROUTES = ("ok", "manual", "missed")
 RESULTS = ("new", "reused")
 FLAGS = ("+", "-")
 KINDS = ("task", "invoke")
@@ -83,7 +164,13 @@ def _normalize_result(result: str, kind):
 
 
 def normalize_route(route: str) -> str:
-    """Map pre-contract route spellings onto the ok/manual enum."""
+    """Map pre-contract route spellings onto the ok/manual/missed enum.
+
+    ok = the router picked the right primary skill autonomously;
+    manual = the user named or corrected the skill;
+    missed = a domain skill was needed but never loaded (recall miss,
+    decision D-2026-11-24-01, F1).
+    """
     return LEGACY_ROUTES.get(route, route)
 
 
@@ -114,10 +201,27 @@ def normalize_journal_rows(content: str) -> tuple:
 
 def build_row(task, mode, skill, ctx, route, iter_n, rework, result, k, d, kind) -> str:
     route = normalize_route(route)
+    if "|" in task:
+        # ' | ' is the journal's field delimiter: a raw pipe in the task
+        # description shifts the row's columns and makes it unparseable
+        # by the downstream metrics (audit 28.11, F3: 345/2090 corrupted
+        # rows in the 30-day window). Reject loudly at validation time.
+        raise ValueError(
+            "task must not contain '|' (the journal field delimiter) — "
+            "reword the description or use ';' instead (audit 28.11, F3)")
     if mode not in MODES:
         raise ValueError("invalid mode %r" % mode)
     if ctx not in CTX_LEVELS:
         raise ValueError("invalid ctx %r" % ctx)
+    # 03.12 W-FIX2 (the operator GO): the mode<->ctx budget check on the writer
+    # side (the suite-level validator stays the backstop - this makes a
+    # violating line impossible to write through the canonical appender).
+    allowed = CTX_BUDGET.get(mode)
+    if allowed is not None and ctx not in allowed:
+        raise ValueError(
+            "ctx %r is outside the %s budget %s (Rule #11) - relabel the "
+            "mode (e.g. a full-context task is STRATEGIC, not SYSTEM) or "
+            "the ctx" % (ctx, mode, sorted(allowed)))
     if route not in ROUTES:
         raise ValueError("invalid route %r" % route)
     if k not in FLAGS or d not in FLAGS:
@@ -179,6 +283,9 @@ def log_telemetry(task, mode, skill, ctx="min", route="ok", iter_n=1, rework=0,
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
             content = Path(TELEMETRY_PATH).read_text(encoding="utf-8")
+            # W-FIX3: the writer enforces the channel bound before the
+            # row goes in (never blocks the append itself).
+            content = _auto_compact(content)
             new_content = _insert_row(content, row)
             vault_safe_write(TELEMETRY_PATH, new_content, validate=True)
         finally:
@@ -193,7 +300,9 @@ def main() -> int:
     parser.add_argument("--skill", type=str, required=True, help="The primary skill / module used")
     parser.add_argument("--ctx", type=str, choices=CTX_LEVELS, default="min")
     parser.add_argument("--route", type=str, default="ok",
-                        help="ok = the router picked the right primary skill; "
+                        help="ok = the router picked the right primary skill autonomously; "
+                             "manual = the user named or corrected the skill; "
+                             "missed = a domain skill was needed but never loaded (recall miss); "
                              "legacy spellings (success, route=ok) normalize to ok")
     parser.add_argument("--iter", dest="iter_n", type=int, default=1)
     parser.add_argument("--rework", type=int, default=0)
@@ -202,8 +311,11 @@ def main() -> int:
                         help="+ only when knowledge was actually promoted")
     parser.add_argument("--d", type=str, choices=FLAGS, default="-",
                         help="+ only when a decision-log entry was created")
-    parser.add_argument("--kind", type=str, choices=KINDS, default=None,
-                        help="task | invoke (legacy --result values force invoke)")
+    parser.add_argument("--kind", type=str, choices=KINDS, default="task",
+                        help="task | invoke (legacy --result values force invoke; "
+                             "CLI default is task - the journal contract is 12 "
+                             "fields, audit 29.11: a kind-less task row is "
+                             "off-contract)")
     args = parser.parse_args()
 
     try:

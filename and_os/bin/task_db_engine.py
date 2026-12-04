@@ -1,214 +1,103 @@
 #!/usr/bin/env python3
 """
 task_db_engine.py — Local Task Database and Vault Indexing Engine (SQLite Engine).
-Principle: Think in Code (Rule #16), Zero-Token Querying.
 
-Features:
-  1. Scans the Obsidian Vault (the Tasks/, Nero/, Product/, Story/, Ta-Bu/ catalogs).
-  2. Extracts the checkboxes (- [ ] / - [x]), the tags #task, #deadline, #urgent and the dates.
-  3. Indexes them into the hidden local database and_os/var/task_vault.db.
-  4. Generates the native visual canvas Nero/Dashboard.canvas.
-
-Usage:
-  python3 task_db_engine.py --index               # Full-text indexing of the vault into SQLite
-  python3 task_db_engine.py --query-pending        # Fast JSON output of the unfinished tasks
-  python3 task_db_engine.py --build-canvas         # Generation of the visual Canvas dashboard
+W7-REMOVE (POL-12, 02.12): the task tracker is DISABLED (the user GO
+02.12 "remove the Tasks tab entirely and disable the tracking service").
+  - index_vault() is now the HONEST no-op: the NO re-index, the NO new
+    rows, the NO file writes.
+  - and_os/var/task_vault.db is the FROZEN DEAD ARCHIVE (the user
+    decision "do not delete the data" — the 9 tables the PRESERVED,
+    the UNTOUCHED; the tasks rows the stale snapshot, not the live).
+  - The CLI surface (the flags) is PRESERVED for the callers (the
+    sys_cli sync / taskdb the run_script subprocess, the sys_cli.py
+    the kernel-immutable): every verb the exit 0 + the honest
+    DISABLED JSON, the 0 side effects.
+  - The terminal backend (and_os/opt/terminal/, READ-ONLY) keeps
+    serving the PRESENT/UNUSED task ops from the frozen archive via
+    its own readers (the panel_sources read_pending_tasks).
 """
 
 import os
 import sys
 sys.dont_write_bytecode = True  # Rule #71: no bytecode leaks from entrypoints.
-import re
 import json
-import sqlite3
 import argparse
-from datetime import datetime
 
 VAULT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 DB_PATH = os.path.join(VAULT_ROOT, "and_os/var/task_vault.db")
 CANVAS_PATH = os.path.join(VAULT_ROOT, "Nero/Dashboard.canvas")
 
-IGNORE_DIRS = {".space", ".obsidian", ".trash", "Trash", ".opencode", ".makemd", ".smart-env", ".git", "node_modules", ".pdf_archive"}
+# The W7-REMOVE honest marker (the K7 never-guess: the disabled is
+# the DECLARED in the output, never the silent zero).
+W7_REASON = ("W7-REMOVE (POL-12, 02.12): the task tracker is disabled "
+             "(the user GO 02.12). The task_vault.db is the frozen "
+             "dead archive (the user decision 'do not delete the "
+             "data'); the data is the STALE snapshot, not the live "
+             "state.")
+
 
 def init_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS tasks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            file_path TEXT NOT NULL,
-            file_name TEXT NOT NULL,
-            task_text TEXT NOT NULL,
-            is_completed INTEGER DEFAULT 0,
-            tag TEXT,
-            due_date TEXT,
-            domain TEXT,
-            last_indexed TEXT
-        )
-    """)
-    conn.commit()
-    return conn
+    """The W7-REMOVE (POL-12): the no-op — the schema the FROZEN,
+    the DB the UNTOUCHED (the NO create, the NO touch). Kept for
+    the interface compatibility (the 0 callers after W7)."""
+    return None
+
 
 def index_vault():
-    conn = init_db()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM tasks")  # Re-index
+    """The W7-REMOVE (POL-12): the HONEST no-op — the NO re-index,
+    the NO new rows, the NO file writes. Returns the 0 (nothing
+    indexed) — the callers the never the crashed (the sys_cli the
+    rc-based, the 0 = the finished)."""
+    return 0
 
-    today_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-    indexed_count = 0
-
-    task_pattern = re.compile(r"^\s*-\s*\[([ xX])\]\s+(.+)$")
-    tag_pattern = re.compile(r"#([a-zA-Z0-9_\-\/]+)")
-    date_pattern = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-
-    for root, dirs, files in os.walk(VAULT_ROOT):
-        dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
-        for f in files:
-            if not f.endswith(".md") or f == "CONTEXT.md":
-                continue
-            fpath = os.path.join(root, f)
-            rel_path = os.path.relpath(fpath, VAULT_ROOT)
-
-            # Determine domain
-            domain = "general"
-            if rel_path.startswith("Nero/work/mars") or "mars" in rel_path.lower():
-                domain = "mars"
-            elif rel_path.startswith("Nero/work/kot") or "kot" in rel_path.lower():
-                domain = "kot"
-            elif "health" in rel_path.lower() or "sport" in rel_path.lower():
-                domain = "health"
-            elif rel_path.startswith("Ta-Bu") or "ta_bu" in rel_path.lower():
-                domain = "ta_bu"
-
-            try:
-                with open(fpath, "r", encoding="utf-8", errors="ignore") as file:
-                    lines = file.readlines()
-                for line in lines:
-                    match = task_pattern.match(line)
-                    if match:
-                        completed = 1 if match.group(1).lower() == "x" else 0
-                        t_text = match.group(2).strip()
-
-                        tags = tag_pattern.findall(t_text)
-                        tag_str = ",".join(tags) if tags else None
-
-                        dates = date_pattern.findall(t_text)
-                        due = dates[0] if dates else None
-
-                        cursor.execute("""
-                            INSERT INTO tasks (file_path, file_name, task_text, is_completed, tag, due_date, domain, last_indexed)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """, (rel_path, f, t_text, completed, tag_str, due, domain, today_str))
-                        indexed_count += 1
-            except (sqlite3.Error, OSError) as e:
-                sys.stderr.write(f"[task_db_engine] Warning indexing tasks in {rel_path}: {e}\n")
-
-    conn.commit()
-    conn.close()
-    return indexed_count
 
 def query_pending_tasks(domain=None):
-    if not os.path.exists(DB_PATH):
-        index_vault()
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    if domain:
-        cursor.execute("SELECT id, file_name, task_text, tag, due_date, domain FROM tasks WHERE is_completed = 0 AND domain = ? LIMIT 50", (domain,))
-    else:
-        cursor.execute("SELECT id, file_name, task_text, tag, due_date, domain FROM tasks WHERE is_completed = 0 LIMIT 50")
-    
-    rows = cursor.fetchall()
-    conn.close()
+    """The W7-REMOVE (POL-12): the NO read of the frozen archive as
+    the live pending list (the stale data the misleading, the K7
+    never-fabricate). Returns the empty list — the disabled is the
+    DECLARED via the CLI JSON reason."""
+    return []
 
-    tasks = []
-    for r in rows:
-        tasks.append({
-            "id": r[0],
-            "file": r[1],
-            "task": r[2],
-            "tags": r[3],
-            "due_date": r[4],
-            "domain": r[5]
-        })
-    return tasks
 
 def generate_dashboard_canvas():
-    pending = query_pending_tasks()
-    
-    # Group by domain
-    domains = {"mars": [], "kot": [], "health": [], "ta_bu": [], "general": []}
-    for t in pending:
-        d = t["domain"] if t["domain"] in domains else "general"
-        domains[d].append(t)
+    """The W7-REMOVE (POL-12): the NO write of the Nero canvas from
+    the frozen archive (the stale data + the Vault island the NO
+    undeclared writer). Returns the None."""
+    return None
 
-    canvas_nodes = []
-    canvas_edges = []
 
-    # Title node
-    canvas_nodes.append({
-        "id": "node_title",
-        "type": "text",
-        "text": "# 🚀 ANDREY OS — Live Executive Dashboard\n> Автоматически обновляемый дашборд состояния задач и проектов.",
-        "x": 0, "y": 0, "width": 800, "height": 120
-    })
+def _disabled_payload(extra=None):
+    payload = {"status": "DISABLED", "w7_remove": True, "reason": W7_REASON}
+    if extra:
+        payload.update(extra)
+    return payload
 
-    x_offsets = {"mars": 0, "kot": 420, "health": 840, "ta_bu": 1260, "general": 1680}
-    colors = {"mars": "1", "kot": "2", "health": "3", "ta_bu": "4", "general": "5"}
-    titles = {
-        "mars": "🔴 Проект Марс (Задачи)",
-        "kot": "🟡 Проект Кот Ученый",
-        "health": "🟢 Здоровье & Спорт",
-        "ta_bu": "🔵 Стартап Ta-Bu",
-        "general": "⚪ Общие Задачи Vault"
-    }
-
-    for dom, task_list in domains.items():
-        x_pos = x_offsets[dom]
-        text_lines = [f"## {titles[dom]}\n"]
-        if not task_list:
-            text_lines.append("_Все задачи выполнены или не найдены._")
-        else:
-            for t in task_list[:8]:
-                text_lines.append(f"- [ ] {t['task']} `[[{t['file']}]]`")
-
-        canvas_nodes.append({
-            "id": f"node_{dom}",
-            "type": "text",
-            "text": "\n".join(text_lines),
-            "x": x_pos, "y": 180,
-            "width": 380, "height": 450,
-            "color": colors[dom]
-        })
-
-    canvas_data = {"nodes": canvas_nodes, "edges": canvas_edges}
-    with open(CANVAS_PATH, "w", encoding="utf-8") as f:
-        json.dump(canvas_data, f, ensure_ascii=False, indent=2)
-
-    return CANVAS_PATH
 
 def main():
-    parser = argparse.ArgumentParser(description="Task DB & Canvas Engine")
-    parser.add_argument("--index", action="store_true", help="Index all Vault tasks into SQLite")
-    parser.add_argument("--query-pending", action="store_true", help="Print the unfinished tasks as JSON")
-    parser.add_argument("--domain", type=str, help="Filter by domain")
-    parser.add_argument("--build-canvas", action="store_true", help="Generate the Dashboard.canvas")
+    parser = argparse.ArgumentParser(
+        description="Task DB & Canvas Engine (the W7-REMOVE: the tracker DISABLED)")
+    parser.add_argument("--index", action="store_true",
+                        help="Index all Vault tasks into SQLite (the W7-REMOVE: the honest no-op)")
+    parser.add_argument("--query-pending", action="store_true",
+                        help="Print the unfinished tasks as JSON (the W7-REMOVE: the empty, the disabled)")
+    parser.add_argument("--domain", type=str,
+                        help="Filter by domain (the W7-REMOVE: the ignored)")
+    parser.add_argument("--build-canvas", action="store_true",
+                        help="Generate the Dashboard.canvas (the W7-REMOVE: the no-op)")
 
     args = parser.parse_args()
 
-    if args.index:
-        count = index_vault()
-        print(json.dumps({"status": "SUCCESS", "indexed_tasks": count}, ensure_ascii=False, indent=2))
-    elif args.query_pending:
-        tasks = query_pending_tasks(args.domain)
-        print(json.dumps({"status": "SUCCESS", "count": len(tasks), "tasks": tasks}, ensure_ascii=False, indent=2))
+    if args.query_pending:
+        print(json.dumps(_disabled_payload({"count": 0, "tasks": []}),
+                         ensure_ascii=False, indent=2))
     elif args.build_canvas:
-        c_path = generate_dashboard_canvas()
-        print(json.dumps({"status": "SUCCESS", "canvas_path": c_path}, ensure_ascii=False, indent=2))
+        print(json.dumps(_disabled_payload(), ensure_ascii=False, indent=2))
     else:
-        # Default run indexing only
-        c = index_vault()
-        print(json.dumps({"status": "SUCCESS", "indexed_tasks": c}, ensure_ascii=False, indent=2))
+        # The --index / the default run (the sys_cli sync): the honest no-op.
+        print(json.dumps(_disabled_payload({"indexed_tasks": 0}),
+                         ensure_ascii=False, indent=2))
+
 
 if __name__ == "__main__":
     main()

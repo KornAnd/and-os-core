@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-project_manager.py — Universal Project & App Onboarding Dispatcher for AnD os v1.2.0.
+project_manager.py — Universal Project & App Onboarding Dispatcher for AnD os v1.7.0.
 Automatically registers new projects in Nero/pulsar (Island 7) or Nero/xcode (Island 9).
 
 Features:

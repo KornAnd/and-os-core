@@ -20,6 +20,7 @@ VAULT = os.path.expanduser("~/Documents/Obsidian Vault")
 if VAULT not in sys.path:
     sys.path.insert(0, VAULT)
 from and_os.lib.core.vault_safe_io import vault_safe_write
+from and_os.lib.health_grid.link_scan import COMPACT_ZONE_PREFIXES
 OUTPUT = os.path.join(VAULT, "Nero", "ai", "context_export.md")
 
 EXCLUDE_DIRS = {'.trash', '.obsidian', '.smart-env', '.space', '.makemd'}
@@ -30,6 +31,14 @@ def collect_context(root: str, exclude: set = None) -> list:
     for md in glob.glob(os.path.join(root, "**", "CONTEXT.md"), recursive=True):
         parts = md.replace(root, "").split(os.sep)
         if any(p in (exclude or EXCLUDE_DIRS) for p in parts):
+            continue
+        rel = md.replace(root, "").lstrip(os.sep).replace(os.sep, "/")
+        if any(rel.startswith(zone) for zone in COMPACT_ZONE_PREFIXES):
+            # 30.11 (25.11 GO the operator): compact zones are lifecycle-managed
+            # snapshot copies — a link into them from a live navigation
+            # contract (this export) is a design error (link_scan classifies
+            # it kind: compact_zone, blocking). Their internal zone map
+            # still serves the Obsidian graph without a live-side link.
             continue
         priority = 0
         if "Nero/profile" in md:

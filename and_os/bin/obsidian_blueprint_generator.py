@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 obsidian_blueprint_generator.py — Generator of the reference architecture and plugins passport of Obsidian.
-AnD os v1.2.0 — Production Environment Blueprint
+AnD os v1.7.0 — Production Environment Blueprint
 
 Creates or updates the single file `OBSIDIAN_STRUCTURE_BLUEPRINT.md` in the root / in and_os/etc/,
 containing the 100% specification:
@@ -25,7 +25,7 @@ OBSIDIAN_DIR = os.path.join(VAULT_ROOT, ".obsidian")
 TARGET_MD = os.path.join(VAULT_ROOT, "and_os/etc/OBSIDIAN_STRUCTURE_BLUEPRINT.md")
 TARGET_JSON = os.path.join(VAULT_ROOT, "and_os/etc/obsidian_blueprint.json")
 
-# The key plugins and their business role in the ANDREY OS system
+# The key plugins and their business role in the AnD os system
 PLUGIN_ROLES = {
     "remotely-save": "Synchronization via WebDAV (Mail.ru Cloud), the fault tolerance, the 1GB file limit",
     "dataview": "DQL/JS queries to the metadata, the task tracking and the dynamic tables",
@@ -153,7 +153,7 @@ def generate_blueprint() -> dict:
     md.append("")
     md.append("# 🏛️ OBSIDIAN_STRUCTURE_BLUEPRINT — The Reference Passport of the Architecture and the Plugins")
     md.append("")
-    md.append("> 💡 **TL;DR:** The single reference passport of the full structure of the Obsidian Vault of System Architect (AnD os v1.2.0). "
+    md.append("> 💡 **TL;DR:** The single reference passport of the full structure of the Obsidian Vault of System Architect (AnD os v1.7.0). "
               "Contains the 100% specification of the catalogs, the base settings, the core and the 35 community plugins with their role and the configuration. "
               "Allows any LLM on any new computer to recreate the exact copy of the working environment instantly.")
     md.append(f"> 📅 **Generation / update date:** `{now_str}`  ")
@@ -192,7 +192,7 @@ def generate_blueprint() -> dict:
     md.append("")
     md.append(f"## 🧩 3. The Community Plugins Registry ({len(installed_plugins)} plugins)")
     md.append("")
-    md.append("| Plugin ID | Name | Version | Status | The Role in the ANDREY OS System |")
+    md.append("| Plugin ID | Name | Version | Status | The Role in the AnD os System |")
     md.append("| :--- | :--- | :---: | :---: | :--- |")
     for p in installed_plugins:
         status_icon = "🟢 Enabled" if p["enabled"] else "⚪ Disabled"

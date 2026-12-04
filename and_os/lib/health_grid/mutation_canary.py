@@ -24,6 +24,13 @@ EXCLUDED_FILES = (".DS_Store",)
 # files (e.g. .makemd/superstate.mdc) at any moment while the user is at the
 # machine (22.11: canary hit mid-audit; same noise class as .DS_Store).
 EXCLUDED_DIRS = EXCLUDED_DIRS + (".obsidian", ".makemd")
+# Core virtual /proc mesh (procfs.py update_all()): the resident daemons and
+# the health probes themselves rewrite the .stat heartbeats during a live
+# grid run, so a canary window that overlaps them flags system-owned
+# heartbeat traffic as a "vault mutation" (26.11 audit F3: bin_smoke hit on
+# and_os/proc/{pulsar,system}.stat; same sanctioned-volatile class as
+# and_os/var, which already covers the var/proc mesh).
+EXCLUDED_DIRS = EXCLUDED_DIRS + ("and_os/proc",)
 
 
 def snapshot(vault_root: str) -> dict:

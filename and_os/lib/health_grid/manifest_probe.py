@@ -15,7 +15,7 @@ import glob
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Set, Tuple
 from and_os.lib.health_grid import BaseProbeResult
-from and_os.lib.i1_zones import load_i1_zones
+from and_os.lib.i1_zones import load_i1_zones, load_i1_protected_files
 
 IGNORE_DIRS = {".space", ".obsidian", ".trash", "Trash", ".opencode", ".makemd", ".smart-env", ".git", "node_modules", ".archive", ".venv", "venv", "var"}
 IGNORE_FILES = {".DS_Store", "Icon\r", "Icon"}
@@ -87,7 +87,8 @@ BANNER_HEADER_CHARS = 2000
 # duplication that caused the P7/P7-2 incidents).
 BANNER_SKIP_DIRS = {".space", ".obsidian", ".trash", "Trash", ".opencode", ".makemd",
                     ".smart-env", ".git", "node_modules", ".archive", "var", ".venv",
-                    "venv", "checkpoints", "__pycache__", "vault_shadow", "backups"}
+                    "venv", "checkpoints", "__pycache__", "vault_shadow", "backups",
+                    ".dev_snapshots"}
 
 
 def scan_stale_banners(vault_root: str, canonical_version: str) -> List[str]:
@@ -105,6 +106,7 @@ def scan_stale_banners(vault_root: str, canonical_version: str) -> List[str]:
     if not re.fullmatch(r"\d+\.\d+\.\d+", canonical_version or ""):
         return []
     i1_zones, i1_files, i1_source = load_i1_zones(vault_root)
+    i1_protected = load_i1_protected_files(vault_root)
     if i1_source != "ssoT":
         sys.stderr.write("[manifest_probe] I-1 zones SSoT unavailable "
                          "(%s); using built-in defaults\n" % i1_source)
@@ -120,7 +122,8 @@ def scan_stale_banners(vault_root: str, canonical_version: str) -> List[str]:
                 continue
             path = os.path.join(root, f)
             rel = os.path.relpath(path, vault_root).replace(os.sep, "/")
-            if rel in i1_files or any(rel.startswith(z) for z in i1_zones):
+            if (rel in i1_files or rel in i1_protected
+                    or any(rel.startswith(z) for z in i1_zones)):
                 continue
             try:
                 with open(path, "r", encoding="utf-8", errors="ignore") as handle:

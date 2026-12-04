@@ -3,8 +3,11 @@ Follows UNIX / Git-style subcommand architecture.
 """
 
 import os
+import shutil
 import sys
 import subprocess
+import json
+import time
 from typing import List, Dict, Any, Optional
 
 VAULT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
@@ -59,9 +62,69 @@ def auto_log_telemetry(task: str, mode: str = "SYSTEM", skill: str = "sys_cli", 
             "--mode", mode,
             "--skill", skill,
             "--ctx", "min",
-            "--result", result
+            "--result", result,
+            # 03.12 F-R root-cause repair (W-FR-METRICS-0312): CLI invocations
+            # are auto events, never task rows. Without --kind the logger's
+            # CLI default ("task", the 29.11 journal contract) marked every
+            # auto row as a task row, making the auto noise invisible to
+            # kind-based filtering (live journal 03.12: 489/489 task,
+            # 0 invoke). skill_metrics.py keeps the facade overlay
+            # (sys.*/mcp.*) as the second line of defense for legacy rows.
+            "--kind", "invoke",
         ]
         subprocess.run(cmd, capture_output=True, text=True)
+
+
+def _await_service_settle(state_path: str, svc_id: str, timeout: float,
+                          trigger_time_str: str):
+    """Closed-loop wait for a manual service run (13.11, no LLM in the middle).
+
+    Polls the supervisor state mesh (written every ~2s by the probe cycle)
+    until the service settles: a state STRICTLY NEWER than the trigger
+    moment (second-granularity, lexicographic = chronological for the
+    fixed format) shows the id with the pid released and an idle status.
+    Returns the final service info dict, or None on timeout.
+
+    S-12-audit (26.11, core audit s3): moved from sys_services.py to base
+    (SSoT) so the canonical daemon handler in cmd_hub can share it without
+    a cmd_hub -> sys_services import cycle.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with open(state_path, encoding="utf-8") as handle:
+                mesh = json.load(handle)
+        except (OSError, ValueError):
+            mesh = {}
+        mesh_ts = mesh.get("timestamp", "")
+        svc = (mesh.get("services") or {}).get(svc_id)
+        if svc is not None and mesh_ts > trigger_time_str:
+            idle = svc.get("status") in ("ON_DEMAND", "SCHEDULED", "DISABLED")
+            if idle and svc.get("pid") is None:
+                return svc
+        time.sleep(1.0)
+    return None
+
+
+def _require_binary(name: str) -> str:
+    """S-13 (26.11): resolve an external binary or fail loud.
+
+    A missing binary is an environment defect, not a crash: the operator
+    gets an actionable stderr line and the shell's command-not-found code
+    (127) instead of a FileNotFoundError traceback from deep in a handler
+    (25.11 deep audit: raw uv/launchctl/open calls on a clean macOS).
+
+    S-12 (26.11): lives here (SSoT) — consumed by the monolith and by
+    cli_subsystems/cmd_hub.py alike.
+    """
+    path = shutil.which(name)
+    if not path:
+        sys.stderr.write(
+            f"[sys_cli] external binary not found: {name} — "
+            f"the command cannot run without it (toolchain SSoT: "
+            f"and_os/etc/toolchain.lock.json)\n")
+        sys.exit(127)
+    return path
 
 
 class BaseSubsystem:

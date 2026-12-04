@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-skill_bus.py — Microkernel Skill Bus & Interop Engine (AnD os v1.2.0)
-Universal gateway for all 50 system skills:
+skill_bus.py — Microkernel Skill Bus & Interop Engine (AnD os v1.7.0)
+Universal gateway for all system skills:
   - inspect: zero-token architecture summary and bindings introspection
   - run: uniform execution of skill engine scripts with telemetry logging
   - ref: 0-token topical reference extraction (saving 95% prompt tokens)
@@ -125,7 +125,7 @@ def maybe_truncate(stdout: str, max_lines: int = TRUNCATE_MAX_LINES) -> str:
     if is_json_payload(stdout):
         return stdout
     omitted = len(lines) - (TRUNCATE_HEAD + TRUNCATE_TAIL)
-    marker = (f"\n--- ✂️ [ANDREY OS SYSTEM: {omitted} output lines truncated "
+    marker = (f"\n--- ✂️ [AnD os SYSTEM: {omitted} output lines truncated "
               f"for token economy (Rule #44)] ✂️ ---\n")
     return "\n".join(lines[:TRUNCATE_HEAD] + [marker] + lines[-TRUNCATE_TAIL:])
 
@@ -265,7 +265,7 @@ def pipe_skills(producer_name: str, consumer_name: str, initial_args: List[str])
     return c_res.returncode
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Microkernel Skill Bus (AnD os v1.2.0)")
+    parser = argparse.ArgumentParser(description="Microkernel Skill Bus (AnD os v1.7.0)")
     subparsers = parser.add_subparsers(dest="action", help="Action to perform")
 
     # list

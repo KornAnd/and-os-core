@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-vfs_bridge.py — CLI Router and Bridge for VFS Subsystem in AnD os v1.2.0.
+vfs_bridge.py — CLI Router and Bridge for VFS Subsystem in AnD os v1.7.0.
 Part of AnD os Binary Bridges (and_os/bin/).
 
 Commands:
@@ -70,7 +70,7 @@ def cmd_status() -> None:
     daemon_badge = f"🟢 ACTIVE (PID {pid}){resource_badge}" if pid else "⚪ INACTIVE (On-Demand Mode)"
     db_size_kb = round(os.path.getsize(stats["db_path"]) / 1024, 1) if os.path.exists(stats["db_path"]) else 0
     
-    print(f"=== 🛰️ AnD os v1.2.0 Virtual File System (VFS Status) ===")
+    print(f"=== 🛰️ AnD os v1.7.0 Virtual File System (VFS Status) ===")
     print(f"📡 Daemon status: {daemon_badge}")
     print(f"📁 Total files in the index: {stats['total_files']} (Notes: {stats['markdown_notes']})")
     print(f"💾 State database: {os.path.basename(stats['db_path'])} ({db_size_kb} KB)")

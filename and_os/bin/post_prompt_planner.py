@@ -24,7 +24,7 @@ DOMAIN_MAP = [
     {"kw": ["статья", "пост", "vk", "linkedin", "cg_core"], "domain": "content", "primary": "cg-content-factory", "script": "sys_cli.py sync"},
     {"kw": ["бюджет", "смета", "ставка", "смена"], "domain": "finance", "primary": "budget-calculator", "script": "budget_calc.py"},
     {"kw": ["аудит", "система", "целостность", "контекст"], "domain": "system", "primary": "system-audit", "script": "sys_cli.py audit"},
-    {"kw": ["задача", "дедлайн", "спринт", "weeek"], "domain": "tasks", "primary": "weeek-hub", "script": "task_db_engine.py --index"}
+    {"kw": ["задача", "дедлайн", "спринт", "weeek"], "domain": "tasks", "primary": "weeek-hub", "script": "tasks_bridge.py pulse"}
 ]
 
 def generate_execution_plan(task_text):

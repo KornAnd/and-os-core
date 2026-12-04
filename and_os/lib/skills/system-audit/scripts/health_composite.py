@@ -49,7 +49,7 @@ DEFAULT_MAX_GRID_AGE = 86400
 # 17.11 (Rule #72, data-growth bounding): health_history.jsonl is append-only;
 # keep the newest N rows in the live journal (~1000 daily rows = ~3 years).
 MAX_HISTORY_LINES = 1000
-# 17.11 (Rule #72, Andrey decision): rotate, do not burn - the oldest rows
+# 17.11 (Rule #72, the operator decision): rotate, do not burn - the oldest rows
 # are replaced by the monthly archive health_history_YYYYMM.jsonl (preserved
 # next to the journal), and archives older than the horizon are relocated to
 # the system home (outside the Vault and the 5GB backup quota).
@@ -218,18 +218,55 @@ def _first_int(pattern: "re.Pattern[str]", line: str) -> int:
 
 
 def parse_suite_output(text: str) -> Optional[Tuple[int, int]]:
-    """(passed, total) from the pytest summary line, or None when absent."""
-    for line in reversed(text.splitlines()):
+    """(passed, total) from the pytest summary line(s), or None when absent.
+
+    02.12 full audit F-K: run_tests.py (the B1 2-zone runner) prints ONE
+    summary line PER ZONE (app zone, then kernel zone). The old
+    reversed-scan returned only the LAST zone, so a RED app zone followed
+    by a clean 37-test kernel zone parsed as 37/37 = a perfect score.
+    Every summary line is now summed; a single-zone output (the legacy
+    form) yields exactly the old result.
+    """
+    passed = failed = errors = 0
+    seen = False
+    for line in text.splitlines():
         if not SUITE_SUMMARY_RE.search(line):
             continue
-        passed = _first_int(SUITE_PASS_RE, line)
-        failed = _first_int(SUITE_FAIL_RE, line)
-        errors = _first_int(SUITE_ERR_RE, line)
-        total = passed + failed + errors
-        if total <= 0:
-            continue
-        return (passed, total)
-    return None
+        seen = True
+        passed += _first_int(SUITE_PASS_RE, line)
+        failed += _first_int(SUITE_FAIL_RE, line)
+        errors += _first_int(SUITE_ERR_RE, line)
+    if not seen:
+        return None
+    total = passed + failed + errors
+    if total <= 0:
+        return None
+    return (passed, total)
+
+
+def score_suite_capture(output: str, rc: Optional[int]) -> Tuple[
+        Optional[float], str]:
+    """(score, note) from a captured runner run.
+
+    02.12 full audit F-K (second half): the old capture_suite discarded
+    the runner exit code, so a runner that FAILED (a zone died without
+    a summary line, a collection error, a timeout mid-run) could still
+    score the surviving zones as perfect. Contract:
+      - rc == 0: trust the parsed ratio.
+      - rc != 0 and the parse shows failures (< 1.0): the ratio is the
+        truth (it already reflects the red zone).
+      - rc != 0 but the parse is absent or perfect: an rc/parse
+        mismatch — the honest answer is N/A (score None), never 1.0.
+    """
+    parsed = parse_suite_output(output) if output else None
+    if parsed is None:
+        return None, "suite capture failed (no pytest summary line)"
+    score = score_suite(parsed[0], parsed[1])
+    if rc not in (0, None) and score is not None and score >= 1.0:
+        return None, ("rc/parse mismatch: the runner exited %s but the "
+                      "summary is clean — a zone may have died without a "
+                      "summary line; inspect the runner output" % rc)
+    return score, "suite %d/%d passed" % parsed
 
 
 def parse_grid_rings(data: dict) -> Optional[Tuple[int, int]]:
@@ -245,18 +282,36 @@ def parse_grid_rings(data: dict) -> Optional[Tuple[int, int]]:
     return (passed, total)
 
 
-GATE_SUMMARY_RE = re.compile(r"SUMMARY:\s*(\d+)\s*weakened-gate")
+GATE_SUMMARY_RE = re.compile(r"SUMMARY:\s*(\d+)\s*active\s*weakened-gate")
+GATE_LEGACY_RE = re.compile(r"SUMMARY:\s*(\d+)\s*weakened-gate")
 GATE_CLEAN_RE = re.compile(r"clean:\s*no weakened gates")
+# 26.11 probe v1.1: registry-drift section (also makes the exit code 1).
+GATE_STALE_RE = re.compile(r"STALE ANNOTATIONS \(registry drift - clean up\) - (\d+)")
+# Probe exit codes (gate_integrity_probe.py): 0=clean, 1=findings, 2=usage.
+GATE_RC_CLEAN, GATE_RC_FINDINGS, GATE_RC_USAGE = 0, 1, 2
 
 
-def parse_gate_summary(text: str) -> Optional[int]:
-    """Weakened-gate finding count: N from the SUMMARY line, 0 from the
-    clean marker, None when neither is present (capture failed)."""
-    match = GATE_SUMMARY_RE.search(text)
+def parse_gate_summary(text: str, rc: Optional[int] = None) -> Optional[int]:
+    """Weakened-gate finding count. 27.11 (F-A7 class, gates N/A bug): the
+    26.11 probe v1.1 refactor prints 'SUMMARY: N active weakened-gate ...'
+    and — when active is 0 but the annotation registry is non-empty —
+    prints NO summary line at all, so the old text-only parser returned
+    None and the composite silently dropped the gates component. The
+    probe's exit code is now the primary signal: rc=0 (EXIT_CLEAN) means
+    zero active findings even without a SUMMARY line; rc=1 falls back to
+    the SUMMARY count, then the STALE count (registry drift is a real
+    finding); rc=2 (usage) and unparsable rc=1 output stay honest None."""
+    match = GATE_SUMMARY_RE.search(text) or GATE_LEGACY_RE.search(text)
     if match:
         return int(match.group(1))
+    if rc == GATE_RC_CLEAN:
+        return 0
     if GATE_CLEAN_RE.search(text):
         return 0
+    if rc == GATE_RC_FINDINGS:
+        stale = GATE_STALE_RE.search(text)
+        if stale:
+            return int(stale.group(1))
     return None
 
 
@@ -299,12 +354,30 @@ def _python() -> str:
 def _run_captured(command: list, timeout: int) -> Optional[str]:
     """Runs a subprocess and returns its stdout, or None on failure."""
     try:
+        # 27.11 (audit F-HC-1): the parent -B flag does NOT propagate to
+        # child interpreters, so the suite child wrote __pycache__ into the
+        # vault (quick_verify Phase 10 Bytecode Sweep FAIL). The env var is
+        # the hermetic equivalent for every child (Rule #71 purity).
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         proc = subprocess.run(
             command, capture_output=True, text=True, cwd=VAULT_ROOT,
-            timeout=timeout)
+            timeout=timeout, env=env)
         return proc.stdout
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def _run_captured_rc(command: list, timeout: int):
+    """(stdout, returncode) or (None, None) on failure — for captures
+    whose contract carries an exit code (the gates probe: 0/1/2)."""
+    try:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        proc = subprocess.run(
+            command, capture_output=True, text=True, cwd=VAULT_ROOT,
+            timeout=timeout, env=env)
+        return proc.stdout, proc.returncode
+    except (OSError, subprocess.SubprocessError):
+        return None, None
 
 
 def capture_suite(timeout: int = 600) -> Tuple[Optional[float], str]:
@@ -342,18 +415,24 @@ def capture_grid(grid_path: str, max_age: int) -> Tuple[Optional[float], str]:
     advisory_count = data.get("advisory_count")
     if isinstance(advisory_count, int) and advisory_count > 0:
         note += f"; advisories: {advisory_count} (non-blocking)"
+    # 27.11 F-A7: always surface the cache age — a stale-but-in-TTL grid
+    # score must be transparent in every history row (27.11: a 20 h-old
+    # PASS cache scored grid=1.0 against a live WARN grid).
+    note += f"; cache age {int(time.time() - age) // 60}m"
     return score, note
 
 
 def capture_gates() -> Tuple[Optional[float], str]:
-    output = _run_captured([_python(), GATE_PROBE], timeout=300)
+    # 27.11: the probe's exit code is part of the contract (v1.1 prints
+    # no SUMMARY line for the 0-active/annotated-registry case).
+    output, rc = _run_captured_rc([_python(), GATE_PROBE], timeout=300)
     if output is None:
         return None, "gates capture failed"
-    count = parse_gate_summary(output)
+    count = parse_gate_summary(output, rc=rc)
     if count is None:
-        return None, "gates capture failed (no SUMMARY line)"
+        return None, "gates capture failed (no parsable count, rc=%s)" % rc
     score = score_findings(count, GATE_FINDINGS_BUDGET)
-    return score, f"gates: {count} weakened-gate finding(s)"
+    return score, f"gates: {count} active weakened-gate finding(s)"
 
 
 def capture_diet() -> Tuple[Optional[float], str]:

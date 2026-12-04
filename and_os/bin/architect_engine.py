@@ -22,7 +22,7 @@ import subprocess
 from typing import Dict, Any, List, Optional
 
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(SCRIPT_DIR, "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(SCRIPT_DIR, "../.."))
 BLUEPRINTS_DIR = os.path.join(VAULT_ROOT, "and_os", "etc", "blueprints")
 RULES_INDEX_FILE = os.path.join(VAULT_ROOT, "and_os", "etc", "rules_fast_index.json")
 

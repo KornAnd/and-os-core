@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-docs_sync.py - Automatic Runbook and Documentation Synchronizer for AnD os v1.2.0.
+docs_sync.py - Automatic Runbook and Documentation Synchronizer for AnD os v1.7.0.
 Parses SSOT configurations (system.json, sys_cli.py, root_config.py) and generates:
   - and_os/docs/RUNBOOK.md (Production operations manual & CLI command directory)
   - Validates sync between documentation tables and codebase
@@ -48,7 +48,18 @@ class DocsSynchronizer:
                 # Fall back to the defaults, but announce the unreadable meta
                 # (never silent — clean-code-guardian, R4-P4)
                 sys.stderr.write(f"[docs_sync] Notice: system.json unreadable, using defaults ({e})\n")
-        return {"version": "1.0.0", "rulesCount": 66}
+        # 26.11 (core audit s6): the fallback must not hardcode stale
+        # numbers (version 1.0.0 / rulesCount 66) — derive the rules
+        # count from the rules SSoT counter (etc/rules_fast_index.json).
+        fast_index_path = os.path.join(os.path.dirname(self.sys_json_path),
+                                       "rules_fast_index.json")
+        try:
+            with open(fast_index_path, "r", encoding="utf-8") as f:
+                return {"version": "unknown",
+                        "rulesCount": json.load(f).get("rules_count", 0)}
+        except (OSError, json.JSONDecodeError) as e2:
+            sys.stderr.write(f"[docs_sync] Notice: rules_fast_index.json unreadable too ({e2})\n")
+            return {"version": "unknown", "rulesCount": 0}
 
     def generate_runbook(self) -> str:
         meta = self.load_system_meta()
@@ -59,7 +70,7 @@ class DocsSynchronizer:
             f"# 📖 AnD os v{meta.get('version', '1.0.0')} — Production Operations Runbook",
             "",
             f"> **Статус:** 🟢 Производственный регламент (SSOT Synchronized: {now_str})  ",
-            f"> **Всего активных правил:** {meta.get('rulesCount', 66)} | **CLI-команд:** {len(cmds)}  ",
+            f"> **Всего активных правил:** {meta.get('rulesCount', '?')} | **CLI-команд:** {len(cmds)}  ",
             f"> **Единый диспетчер ядра:** `python3 and_os/bin/sys_cli.py <command>`",
             "",
             "---",

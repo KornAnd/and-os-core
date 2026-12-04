@@ -164,7 +164,10 @@ def compile_new_skill(
             island=island, tier=tier, facade=facade, title=title,
             trigger_words=trigger_words
         )
-        (refs_dir / "GUIDELINES.md").write_text(f"# {title} Reference Guidelines\n\nMethodological documentation.", encoding="utf-8")
+        # 04.12 W-SKILLS-FIX-0412 X8: no empty GUIDELINES.md stub (Rule #55:
+        # 1 entity = 1 file) - the 32 identical stubs across the base are a
+        # scaffold artifact; real references are created on demand.
+        pass
 
     (target_skill_dir / "SKILL.md").write_text(skill_content, encoding="utf-8")
 
@@ -200,7 +203,7 @@ if __name__ == "__main__":
     parser.add_argument("name", help="Kebab-case skill name")
     parser.add_argument("--description", required=True, help="Trigger-first description starting with 'Use when...'")
     parser.add_argument("--domain", default="system", help="Skill domain (system, production, etc.)")
-    parser.add_argument("--island", type=int, default=8, help="Island ID (1..8)")
+    parser.add_argument("--island", type=int, default=8, help="Island ID (1..9)")
     parser.add_argument("--modality", choices=["EXECUTABLE_ENGINE", "DECLARATIVE_KNOWLEDGE"], default="DECLARATIVE_KNOWLEDGE")
     parser.add_argument("--tier", choices=["QUICK", "WORK", "STRATEGIC"], default="WORK")
     parser.add_argument("--facade", default="sys_cli", help="Target facade binding")

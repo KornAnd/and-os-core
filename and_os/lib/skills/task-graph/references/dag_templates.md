@@ -1,6 +1,6 @@
 # DAG Templates & Output Contract for `task-graph`
 
-> Detail reference (on demand). SKILL.md holds the node contract and graph rules; this file holds the three Andrey-specific archetype pipelines and the full Russian output template.
+> Detail reference (on demand). SKILL.md holds the node contract and graph rules; this file holds the three the operator-specific archetype pipelines and the full Russian output template.
 
 ## 1. Archetype DAG Templates
 
@@ -27,11 +27,11 @@
   - Branch B: `system-audit` → compile the 7-vector telemetry metrics from `telemetry.md`.
 - **Phase 3 (Join Gate):** `system-audit` → emit signed system audit report to `and_os/var/`.
 
-## 2. Output Format (RU for Andrey)
+## 2. Output Format (RU for the operator)
 
 ```markdown
 # [Task Name] — Directed Acyclic Graph (DAG) Execution Flow
-<!-- User report localized in Russian for Andrey -->
+<!-- User report localized in Russian for the operator -->
 
 ## 📊 Visual Process Graph
 ```mermaid

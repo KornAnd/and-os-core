@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-continuous_learner.py — Intelligent experience compiler of sessions for AnD os v1.2.0.
+continuous_learner.py — Intelligent experience compiler of sessions for AnD os v1.7.0.
 Island 8 (Kernel & Compiler) <-> Island 1 & 6 (Knowledge Realm).
 
 Analyzes transcripts/logs of completed sessions or atomic user decisions:
@@ -20,7 +20,7 @@ import re
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 KNOWLEDGE_ENGINEERS_DIR = os.path.join(VAULT_ROOT, "Nero", "knowledge", "engineers")
 QUICK_DB_PATH = os.path.join(VAULT_ROOT, "Clippings", "quick_knowledge_db.json")
 LEARNED_LOG_DIR = os.path.join(VAULT_ROOT, "and_os", "var", "learned")
@@ -41,17 +41,22 @@ def record_learned_pattern(
     problem: str,
     solution: str,
     source: str = "interactive_session",
-    tags: Optional[List[str]] = None
+    tags: Optional[List[str]] = None,
+    vault_root: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Creates a standardized canonical note in the Obsidian Knowledge Base
     and registers it in the quick index quick_knowledge_db.json.
+
+    vault_root (R1 canary, 22.11): optional alternate vault root so the
+    store path can be pointed at an isolated environment (default: live).
     """
+    root = vault_root or VAULT_ROOT
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     date_tag = datetime.now().strftime("%Y-%m-%d")
     clean_slug = slugify(topic)
     filename = f"{clean_slug}.md"
-    target_path = os.path.join(KNOWLEDGE_ENGINEERS_DIR, filename)
+    target_path = os.path.join(root, "Nero", "knowledge", "engineers", filename)
 
     tags_list = ["knowledge", "learned", domain, "and_os"]
     if tags:
@@ -72,7 +77,7 @@ source: {source}
 # 🧠 База Опыта: {topic}
 
 > **Дата**: {date_tag} | **Домен**: `{domain}` | **Статус**: 🟢 VERIFIED
-> **Контекст**: Решение извлечено автоматическим компилятором опыта AnD os v1.2.0.
+> **Контекст**: Решение извлечено автоматическим компилятором опыта AnD os v1.7.0.
 
 ---
 
@@ -93,21 +98,27 @@ source: {source}
 [[CONTEXT|← Наверх в атлас]]
 """
 
+    os.makedirs(os.path.dirname(target_path), exist_ok=True)
     with open(target_path, "w", encoding="utf-8") as f:
         f.write(content)
 
     # Updating quick_knowledge_db.json
+    quick_db_path = os.path.join(root, "Clippings", "quick_knowledge_db.json")
     db_updated = False
-    if os.path.exists(QUICK_DB_PATH):
+    if os.path.exists(quick_db_path):
         try:
-            with open(QUICK_DB_PATH, "r", encoding="utf-8") as qf:
+            with open(quick_db_path, "r", encoding="utf-8") as qf:
                 quick_db = json.load(qf)
 
             new_entry = {
                 "id": clean_slug,
                 "title": topic,
                 "filename": filename.replace(".md", ""),
-                "category": f"Knowledge_{domain.capitalize()}",
+                # 03.12 (W-MEMDREAM-0312): the raw learn domain (the
+                # Knowledge_<Domain> legacy prefix is what memory_dream
+                # Phase 4b now has to repair on every new note; the
+                # repaired corpus uses the raw domain enum).
+                "category": domain,
                 "source": f"[[Nero/knowledge/engineers/{filename}|{topic}]]",
                 "summary": f"{problem[:150]} -> {solution[:150]}",
                 "target_audience": "LLM Agents & Engineers",
@@ -126,7 +137,7 @@ source: {source}
                 quick_db["articles"] = articles
                 quick_db["total_count"] = len(articles)
 
-            with open(QUICK_DB_PATH, "w", encoding="utf-8") as qf:
+            with open(quick_db_path, "w", encoding="utf-8") as qf:
                 json.dump(quick_db, qf, indent=2, ensure_ascii=False)
             db_updated = True
         except Exception as e:

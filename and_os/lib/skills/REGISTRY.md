@@ -18,7 +18,7 @@ color: ""
 
 ---
 
-## Системные и архитектурные (12)
+## Системные и архитектурные (14)
 
 | Skill | Status | Volatility | Note |
 |---|---|---|---|
@@ -33,7 +33,9 @@ color: ""
 | obsidian-bases | ACTIVE | STATIC | декларативные базы и реактивные таблицы Obsidian .base |
 | external-skills-gateway | ACTIVE | STATIC | суверенный шлюз поиска и инспекции внешних агентских скиллов |
 | github-ops | ACTIVE | STATIC | токеноэффективная работа с GitHub через официальный CLI (gh) |
-| dev-flow | ACTIVE | STATIC | конвейер TDD Iron Law, Red-Loop-First, Stop-on-3 + инженерный стандарт Uncle Bob (C11: clean-code-guardian absorbed, v2.0) |
+| dev-flow | ACTIVE | STATIC | конвейер TDD Iron Law, Red-Loop-First, Stop-on-3 + инженерный стандарт Uncle Bob (C11: clean-code-guardian absorbed, v2.0) + критерий глубины deep/narrow, first-principles рефакторинг и gate ratchet (27.11) |
+| obsidian-plugin-builder | ACTIVE | STATIC | System registered skill |
+| agent-browser | ACTIVE | STATIC | System registered skill |
 
 ## Мета (2)
 

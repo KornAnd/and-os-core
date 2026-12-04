@@ -1,6 +1,6 @@
 ---
 name: file-lifecycle
-description: "Use when classifying and routing newly drafted notes, reports, and knowledge assets to their canonical Obsidian Vault folders, or updating CONTEXT.md maps, tag indexes, and wikilinks after file additions, edits, moves, or deletions."
+description: "Use when classifying and routing newly drafted notes, reports, and knowledge assets to their canonical Obsidian Vault folders, or updating CONTEXT.md maps, tag indexes, and wikilinks after file additions, edits, moves, or deletions. (routing here = file classification, not skill selection)"
 version: "2.0.0"
 lifecycle: ACTIVE
 ttl: STATIC
@@ -17,6 +17,8 @@ probe_cmd: "python3 and_os/bin/context_router.py --help > /dev/null"
 # file-lifecycle — classify ➔ route ➔ index (C11: sync-context + vault-router)
 
 > **Purpose:** the single file-lifecycle entry point: M1 routes new notes to their canonical island (engine `context_router.py`), M2 keeps every `CONTEXT.md` map, tag index, and wikilink in sync (engine `sync_context.py`, dispatcher alias `sys_cli sync`).
+>
+> **Rule #76 SSoT (24.11):** the machine-readable placement map is `and_os/etc/vault_placement.json` (content-class -> zone, CONTEXT-link gate, zone growth limits). Enforced by `and_os/tests/test_vault_placement_rule76.py` — repair violations via this skill (move + link, never delete).
 
 ## M1: Route (classify & persist a new note)
 

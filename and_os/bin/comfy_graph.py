@@ -8,6 +8,7 @@ Supported Formats:
 
 Capabilities:
   - Validate structure, port types, resolution divisibility, and link integrity (--validate)
+  - Live validation vs a running server: registry node types, GET /models, input files (--validate --live)
   - Generate Mermaid execution flow diagrams (--mermaid)
   - Generate interactive Obsidian Canvas representations (--canvas)
   - Model inventory inspection and ComfyUI directory scanning (--inventory / --scan)
@@ -34,6 +35,7 @@ import re
 import uuid
 import shutil
 import subprocess
+import urllib.request
 
 # Base directories
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -234,6 +236,91 @@ def validate_workflow(data) -> dict:
         report["warnings"].append("Notice: No model loader node detected in graph (CheckpointLoader / UNETLoader).")
 
     return report
+
+LIVE_SERVER = "http://127.0.0.1:8000"
+
+def _http_json(url: str, timeout: int = 30):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+def _image_ref(value) -> bool:
+    return isinstance(value, str) and bool(re.search(r"\.(png|jpe?g|webp|gif)$", value, re.I))
+
+def _collect_image_refs(fmt: str, data: dict) -> list:
+    """Collect image-file references (LoadImage widget values / API string inputs)."""
+    refs = []
+    if fmt == "webui":
+        for node in data.get("nodes", []):
+            widgets = node.get("widgets_values") or []
+            if isinstance(widgets, list):
+                for w in widgets:
+                    if _image_ref(w):
+                        refs.append(w)
+    elif fmt == "api":
+        for node in data.values():
+            if not isinstance(node, dict):
+                continue
+            for v in (node.get("inputs") or {}).values():
+                if _image_ref(v):
+                    refs.append(v)
+    return refs
+
+def live_validate(report: dict, data: dict) -> dict:
+    """Extend a topology report with live-environment checks against a running ComfyUI server.
+
+    Checks: (1) every node type exists in the live registry (/object_info);
+    (2) every referenced model exists on the live server (GET /models);
+    (3) every referenced input file exists under ~/Documents/ComfyUI/input/.
+    Errors are appended to report in-place. Returns a summary dict (None = skipped).
+    """
+    summary = {"registry": None, "models": None, "inputs": None}
+    try:
+        reg = _http_json(f"{LIVE_SERVER}/object_info")
+    except Exception as e:
+        print(f"Live checks: server unreachable ({e.__class__.__name__}) - live checks skipped")
+        return summary
+
+    # 1. Node types vs live registry (Note is frontend-only, never in object_info)
+    node_types = report.get("node_types") or set()
+    if node_types:
+        missing = sorted(t for t in node_types if t not in reg and t != "Note")
+        for t in missing:
+            report["valid"] = False
+            report["errors"].append(
+                f"Live: node type '{t}' is not in the running server registry "
+                f"(custom node not installed, or server started before the change)")
+        summary["registry"] = (len(node_types), len(missing))
+
+    # 2. Models vs live GET /models (folder list) + GET /models/{folder}
+    try:
+        known = set()
+        for folder in _http_json(f"{LIVE_SERVER}/models"):
+            names = _http_json(f"{LIVE_SERVER}/models/{folder}")
+            if isinstance(names, list):
+                known.update(str(n) for n in names)
+        refs = sorted(set(report.get("models_used") or []))
+        missing = [m for m in refs if m not in known]
+        for m in missing:
+            report["valid"] = False
+            report["errors"].append(f"Live: model '{m}' is not served by the running server (GET /models)")
+        summary["models"] = (len(refs), len(missing))
+    except Exception as e:
+        report["warnings"].append(f"Live: model inventory fetch failed ({e.__class__.__name__})")
+
+    # 3. Input files on disk
+    input_root = os.path.expanduser("~/Documents/ComfyUI/input")
+    present = set()
+    if os.path.isdir(input_root):
+        for _root, _dirs, fnames in os.walk(input_root):
+            present.update(fnames)
+    refs = sorted(set(_collect_image_refs(report.get("format"), data)))
+    missing = [f for f in refs if os.path.basename(f) not in present]
+    for f in missing:
+        report["valid"] = False
+        report["errors"].append(f"Live: input file '{f}' not found under {input_root}")
+    summary["inputs"] = (len(refs), len(missing))
+
+    return summary
 
 def generate_mermaid(data) -> str:
     """Generate Mermaid diagram from ComfyUI graph."""
@@ -488,7 +575,9 @@ def list_templates() -> list:
                 try:
                     data = load_workflow_json(p)
                     fmt = detect_workflow_format(data)
-                    node_cnt = len(data.get("nodes", [])) if fmt == "webui" else len(data)
+                    if name.startswith("template_"):
+                        fmt = "template"
+                    node_cnt = len(data.get("nodes", [])) if fmt in ("webui", "template") else len(data)
                     has_models = "models" in data and bool(data["models"])
                     templates.append({
                         "name": name,
@@ -521,8 +610,9 @@ def export_template(template_name: str, output_path: str = None) -> dict:
     if not found_path:
         raise FileNotFoundError(f"Template '{template_name}' not found in {TEMPLATES_DIR}")
 
-    with open(found_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    # Templates use unquoted {{PLACEHOLDER}} values in widgets_values -
+    # load_workflow_json resolves them to safe defaults before parsing.
+    data = load_workflow_json(found_path)
 
     if output_path:
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
@@ -585,6 +675,7 @@ def main():
     parser = argparse.ArgumentParser(description="ComfyUI Workflow Engine (Think in Code)")
     parser.add_argument("--file", "-f", type=str, help="Input ComfyUI workflow JSON path")
     parser.add_argument("--validate", nargs="?", const="__USE_FILE__", default=None, help="Validate ComfyUI JSON graph integrity")
+    parser.add_argument("--live", action="store_true", help="With --validate: also check node types against the live registry, models against GET /models, and input files on disk (requires running server at 127.0.0.1:8000)")
     parser.add_argument("--mermaid", nargs="?", const="__USE_FILE__", default=None, help="Generate Mermaid diagram from JSON")
     parser.add_argument("--canvas", nargs="?", const="__USE_FILE__", default=None, help="Generate Obsidian Canvas from JSON")
     parser.add_argument("-o", "--output", type=str, help="Output path for Canvas or JSON")
@@ -633,9 +724,16 @@ def main():
             sys.exit(1)
         data = load_workflow_json(target)
         rep = validate_workflow(data)
+        live_summary = None
+        if args.live:
+            live_summary = live_validate(rep, data)
         print(f"=== Validation Results: {os.path.basename(target)} ===")
         print(f"Format: {rep['format'].upper()} | Nodes: {rep['nodes_count']} | Links: {rep['links_count']}")
         print(f"Status: {'PASS [Valid Graph]' if rep['valid'] else 'FAIL [Integrity Errors]'}")
+        if live_summary is not None:
+            def _lv(v):
+                return "skipped" if v is None else f"{v[0]} checked, {v[1]} missing"
+            print(f"Live checks (127.0.0.1:8000): registry {_lv(live_summary['registry'])} | models {_lv(live_summary['models'])} | inputs {_lv(live_summary['inputs'])}")
         if rep["models_used"]:
             print("Models Referenced:", ", ".join(rep["models_used"]))
         if rep["errors"]:

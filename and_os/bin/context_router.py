@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-context_router.py — The smart quick DB and the router of the contextual files of the ANDREY OS (v1.1.0).
+context_router.py — The smart quick DB and the router of the contextual files of the AnD os (v1.1.0).
 Indexes all the CONTEXT.md in the Vault, keeps the registry in the SQLite (task_vault.db) and the JSON (context_map.json),
 provides the fast routing of the tasks to the needed contexts in the 0.005 s.
 """

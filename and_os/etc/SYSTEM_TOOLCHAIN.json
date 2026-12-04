@@ -1,13 +1,13 @@
 {
   "version": "4.0.0",
-  "updated_at": "2026-11-22 16:30:18",
+  "updated_at": "2026-12-04 23:04:49",
   "runtime": {
     "os": "Darwin 27.2.0 (arm64)",
     "python": {
       "version": "3.12.11",
       "executable": "./and_os/.venv/bin/python3",
       "standard_target": ">=3.11 (Recommended 3.14.x)",
-      "total_packages": 85,
+      "total_packages": 87,
       "packages_categorized": {
         "Data & Document Processing": [
           {
@@ -227,6 +227,10 @@
             "version": "2025.9.1"
           },
           {
+            "name": "lxml",
+            "version": "6.1.3"
+          },
+          {
             "name": "mcp",
             "version": "2.3.0"
           },
@@ -277,6 +281,10 @@
           {
             "name": "python-dateutil",
             "version": "2.9.0.post0"
+          },
+          {
+            "name": "python-docx",
+            "version": "1.2.0"
           },
           {
             "name": "python-multipart",
@@ -482,6 +490,10 @@
           "version": "2025.9.1"
         },
         {
+          "name": "lxml",
+          "version": "6.1.3"
+        },
+        {
           "name": "markdown-it-py",
           "version": "4.2.0"
         },
@@ -588,6 +600,10 @@
         {
           "name": "python-dateutil",
           "version": "2.9.0.post0"
+        },
+        {
+          "name": "python-docx",
+          "version": "1.2.0"
         },
         {
           "name": "python-multipart",
@@ -709,44 +725,49 @@
       "go": "go version go1.27.4 darwin/arm64",
       "swift": "Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)",
       "git": "git version 2.54.0 (Apple Git-157)",
-      "opencode": "opencode v2.3.2"
+      "opencode": "opencode v2.4.4"
     },
     "cli_tools": {
-      "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+      "ffmpeg": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers",
       "tesseract": "tesseract 5.5.4",
-      "yt_dlp": "2026.10.26",
-      "uv": "uv 0.13.7 (Homebrew 2026-11-03 aarch64-apple-darwin)",
-      "gh": "gh version 2.103.3 (2026-10-26)",
+      "yt_dlp": "2026.11.23",
+      "uv": "uv 0.13.10 (Homebrew 2026-11-24 aarch64-apple-darwin)",
+      "gh": "gh version 2.105.0 (2026-11-17)",
       "jq": "jq-1.8.2",
       "sqlite": "3.54.0 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl (64-bit)",
       "tmux": "tmux 3.8",
-      "obsidian_cli": "obsidian-cli version v0.2.3",
-      "xcodegen": "Version: 2.46.0",
-      "gemini_cli": "0.68.0"
+      "obsidian_cli": "Error: Command \"--version\" not found. Did you mean: version?",
+      "xcodegen": "Version: 2.48.0",
+      "gemini_cli": "0.71.0"
     },
     "creative_and_dcc": {
-      "blender": "Blender 5.1.1",
+      "blender": "Blender 5.3.0",
       "houdini": "22.0.466",
       "davinci_resolve": "21.1.1",
       "xcode": "27.2",
       "unity_hub": "NOT_INSTALLED",
-      "comfy_desktop": "1.1.10"
+      "comfy_desktop": "1.2.1"
     },
     "apps": {
       "obsidian": "1.15.1",
       "mattermost": "6.4.0",
-      "telegram": "13.1.0",
-      "docker": "4.99.0",
-      "obsidian_web_clipper": "1.7.1",
-      "claude": "6.6395.1",
-      "gemini_app": "1.147.5.1526",
+      "telegram": "13.3.0",
+      "docker": "4.100.1",
+      "obsidian_web_clipper": "1.8.6",
+      "claude": "18.35363.0",
+      "gemini_app": "1.150.3.1601",
       "zoom": "6.6.10 (69071)",
       "craft_anything": "0.6.1"
     }
   },
-  "total_scripts": 120,
-  "total_skills": 51,
+  "total_scripts": 140,
+  "total_skills": 53,
   "scripts": [
+    {
+      "name": "__init__.py",
+      "path": "and_os/bin/__init__.py",
+      "description": "Package init for and_os/bin (03.12, wave W-MEMDREAM-0312). Rule #71 (no bytecode leaks): a package-level guard is the ONLY placement that pr"
+    },
     {
       "name": "agent_handoff.py",
       "path": "and_os/bin/agent_handoff.py",
@@ -755,7 +776,7 @@
     {
       "name": "api_contract_generator.py",
       "path": "and_os/bin/api_contract_generator.py",
-      "description": "api_contract_generator.py — Typed API & Microkernel Contract Generator AnD os v1.2.0 — System Engineering Layer (Type-Safe Contracts & Schem"
+      "description": "api_contract_generator.py — Typed API & Microkernel Contract Generator AnD os v1.7.0 — System Engineering Layer (Type-Safe Contracts & Schem"
     },
     {
       "name": "app_bridge.py",
@@ -773,6 +794,11 @@
       "description": "Python CLI Automation Script"
     },
     {
+      "name": "arch_deslop_weekly.py",
+      "path": "and_os/bin/arch_deslop_weekly.py",
+      "description": "Weekly architecture depth sweep (Wave C / C4, 27.11, session dev_1795804477570). Runs the deslop-please Python port (type-resolved lints: mo"
+    },
+    {
       "name": "architect_engine.py",
       "path": "and_os/bin/architect_engine.py",
       "description": "architect_engine.py — Sovereign System Architecture & Project Scaffolding Engine. Master Systems Architect Module (Island 8 / Island 6). Imp"
@@ -785,7 +811,12 @@
     {
       "name": "asset_indexer.py",
       "path": "and_os/bin/asset_indexer.py",
-      "description": "Asset Indexer for ANDREY OS (v1.1.0) Scans non-MD assets (images, archives, audio, binaries, code exports), maps them to parent context file"
+      "description": "Asset Indexer for AnD os (v1.1.0) Scans non-MD assets (images, archives, audio, binaries, code exports), maps them to parent context file"
+    },
+    {
+      "name": "audit_compact.py",
+      "path": "and_os/bin/audit_compact.py",
+      "description": "audit_compact.py - Bound the audit-report zone (Rule #76, 24.11 R16, T3.1). The zone and_os/var/audits/ holds dev-flow engineering reports a"
     },
     {
       "name": "audit_graph_orphans.py",
@@ -800,17 +831,17 @@
     {
       "name": "backup_engine.py",
       "path": "and_os/bin/backup_engine.py",
-      "description": "backup_engine.py — Enterprise Backup Engine for AnD os v1.2.0. Features: - 100% Full Obsidian Vault backup (All knowledge domains, configs, "
+      "description": "backup_engine.py — Enterprise Backup Engine for AnD os v1.7.0. Features: - 100% Full Obsidian Vault backup (All knowledge domains, configs, "
     },
     {
       "name": "board_parser.py",
       "path": "and_os/bin/board_parser.py",
-      "description": "Board Parser & Visual Semantic Extractor (Miro, Holst, FigJam, Schemas) AnD os v1.2.0 - Think in Code Infrastructure Supports: 1. Visual par"
+      "description": "Board Parser & Visual Semantic Extractor (Miro, Holst, FigJam, Schemas) AnD os v1.7.0 - Think in Code Infrastructure Supports: 1. Visual par"
     },
     {
       "name": "bootstrap_system.py",
       "path": "and_os/bin/bootstrap_system.py",
-      "description": "bootstrap_system.py — Zero-Touch System Bootstrap & Platform Provisioning Engine. AnD os v1.2.0 (Rule №48: Zero-Cost Cross-Platform Unix Com"
+      "description": "bootstrap_system.py — Zero-Touch System Bootstrap & Platform Provisioning Engine. AnD os v1.7.0 (Rule №48: Zero-Cost Cross-Platform Unix Com"
     },
     {
       "name": "budget_calc.py",
@@ -825,7 +856,7 @@
     {
       "name": "build_resolver.py",
       "path": "and_os/bin/build_resolver.py",
-      "description": "build_resolver.py — Autonomous build-error resolver with minimal diffs (Minimal Diffs). AnD os v1.2.0 — Island 8 (Kernel & Compiler) <-> Isl"
+      "description": "build_resolver.py — Autonomous build-error resolver with minimal diffs (Minimal Diffs). AnD os v1.7.0 — Island 8 (Kernel & Compiler) <-> Isl"
     },
     {
       "name": "career_radar.py",
@@ -835,7 +866,7 @@
     {
       "name": "cg_bridge.py",
       "path": "and_os/bin/cg_bridge.py",
-      "description": "CG Pipeline Integration Bridge (cg_bridge.py) AnD os v1.2.0 - Think in Code Infrastructure Provides a reliable, token-efficient and reproduc"
+      "description": "CG Pipeline Integration Bridge (cg_bridge.py) AnD os v1.7.0 - Think in Code Infrastructure Provides a reliable, token-efficient and reproduc"
     },
     {
       "name": "checkpoint_manager.py",
@@ -853,9 +884,14 @@
       "description": "closed_loop.py — The Unified Master Dispatcher of the Closed Loop (Closed-Loop Sovereign OS Stack v1.0). Provides the end-to-end registratio"
     },
     {
+      "name": "code_line_index.py",
+      "path": "and_os/bin/code_line_index.py",
+      "description": "code_line_index.py — SSoT code symbol index (T10 extension, 25.11, GO the operator). The doc line index (doc_line_index.py, T10) gives an agent th"
+    },
+    {
       "name": "codemap_engine.py",
       "path": "and_os/bin/codemap_engine.py",
-      "description": "codemap_engine.py — Ultra-lightweight architectural code map generator (Codemaps Engine). AnD os v1.2.0 — Island 8 (Kernel & System Compiler"
+      "description": "codemap_engine.py — Ultra-lightweight architectural code map generator (Codemaps Engine). AnD os v1.7.0 — Island 8 (Kernel & System Compiler"
     },
     {
       "name": "comfy_graph.py",
@@ -868,29 +904,34 @@
       "description": "comfy_node_registry.py — Active ComfyUI Node Version Registry & Validator (Rule #45 & Update Guard). Principles: Think in Code (Rule #16), 1"
     },
     {
+      "name": "context_backfill.py",
+      "path": "and_os/bin/context_backfill.py",
+      "description": "context_backfill.py — One-shot reconciliation of the CONTEXT.md materialized views (R4, 30.11 link-autosystem fix). The projector reacts to "
+    },
+    {
       "name": "context_budget_guard.py",
       "path": "and_os/bin/context_budget_guard.py",
-      "description": "context_budget_guard.py — Context budget guard and phase compactor for AnD os v1.2.0. Island 8 (Kernel Core) <-> the agent's instrumental ru"
+      "description": "context_budget_guard.py — Context budget guard and phase compactor for AnD os v1.7.0. Island 8 (Kernel Core) <-> the agent's instrumental ru"
     },
     {
       "name": "context_bundler.py",
       "path": "and_os/bin/context_bundler.py",
-      "description": "Task Context Bundler & Output Trimming Utility AnD os v1.2.0 - Think in Code Context Squeezer Collects minimum sufficient context for tasks "
+      "description": "Task Context Bundler & Output Trimming Utility AnD os v1.7.0 - Think in Code Context Squeezer Collects minimum sufficient context for tasks "
     },
     {
       "name": "context_mode_manager.py",
       "path": "and_os/bin/context_mode_manager.py",
-      "description": "context_mode_manager.py - Context Mode Switcher for AnD os v1.2.0. Manages active behavioral presets (dev, research, review) for LLM agents."
+      "description": "context_mode_manager.py - Context Mode Switcher for AnD os v1.7.0. Manages active behavioral presets (dev, research, review) for LLM agents."
     },
     {
       "name": "context_router.py",
       "path": "and_os/bin/context_router.py",
-      "description": "context_router.py — The smart quick DB and the router of the contextual files of the ANDREY OS (v1.1.0). Indexes all the CONTEXT.md in the V"
+      "description": "context_router.py — The smart quick DB and the router of the contextual files of the AnD os (v1.1.0). Indexes all the CONTEXT.md in the V"
     },
     {
       "name": "continuous_learner.py",
       "path": "and_os/bin/continuous_learner.py",
-      "description": "continuous_learner.py — Intelligent experience compiler of sessions for AnD os v1.2.0. Island 8 (Kernel & Compiler) <-> Island 1 & 6 (Knowle"
+      "description": "continuous_learner.py — Intelligent experience compiler of sessions for AnD os v1.7.0. Island 8 (Kernel & Compiler) <-> Island 1 & 6 (Knowle"
     },
     {
       "name": "convert_doc.py",
@@ -903,14 +944,24 @@
       "description": "dag_planner.py - DAG Phase Planner & Acceptance Criteria Engine for AnD os. Enforces Rule #20 and Rule #36 (Atomic Phased Execution & DoD Ch"
     },
     {
+      "name": "dangle_scan_2511.py",
+      "path": "and_os/bin/dangle_scan_2511.py",
+      "description": "dangle_scan_2511 — persistent CONTEXT.md wikilink dangle scanner (26.11 cleanup wave). The 25.11 deep audit (s9) ran this scan inline; the c"
+    },
+    {
       "name": "dash_smoke_test.py",
       "path": "and_os/bin/dash_smoke_test.py",
       "description": "dash_smoke_test.py — Headless Smoke-Tester for Dash / Plotly web applications (Mars, Kot, Dino, etc.). Checks: 1. The syntactic integrity of"
     },
     {
+      "name": "deadman_check.py",
+      "path": "and_os/bin/deadman_check.py",
+      "description": "deadman_check — D-11 independent supervisor watchdog (25.11 deep audit, s7). HEARTBEAT was a liveness marker with NO consumer (\"deadman on p"
+    },
+    {
       "name": "dependency_engine.py",
       "path": "and_os/bin/dependency_engine.py",
-      "description": "dependency_engine.py — Unified System Dependency Analyzer & Cascade Synchronizer. AnD os v1.2.0 (Pillar II & VI: Full Information Dependency"
+      "description": "dependency_engine.py — Unified System Dependency Analyzer & Cascade Synchronizer. AnD os v1.7.0 (Pillar II & VI: Full Information Dependency"
     },
     {
       "name": "dev_flow.py",
@@ -923,14 +974,19 @@
       "description": "doc_analyze.py — The universal analyzer of the documents, the tables, the PDF and the images. Implements the Think in Code principle (Rule #"
     },
     {
+      "name": "doc_line_index.py",
+      "path": "and_os/bin/doc_line_index.py",
+      "description": "doc_line_index.py — SSoT doc line index (guide-analysis T10, 22.11; S7, 23.11). Builds a machine-readable line index for the SSoT documents "
+    },
+    {
       "name": "docs_sync.py",
       "path": "and_os/bin/docs_sync.py",
-      "description": "docs_sync.py - Automatic Runbook and Documentation Synchronizer for AnD os v1.2.0. Parses SSOT configurations (system.json, sys_cli.py, root"
+      "description": "docs_sync.py - Automatic Runbook and Documentation Synchronizer for AnD os v1.7.0. Parses SSOT configurations (system.json, sys_cli.py, root"
     },
     {
       "name": "editorial_otio_conform.py",
       "path": "and_os/bin/editorial_otio_conform.py",
-      "description": "editorial_otio_conform.py — OpenTimelineIO Editorial Conform Engine (AnD os v1.2.0) Conforms editorial timelines, handles EDL/XML/OTIO inter"
+      "description": "editorial_otio_conform.py — OpenTimelineIO Editorial Conform Engine (AnD os v1.7.0) Conforms editorial timelines, handles EDL/XML/OTIO inter"
     },
     {
       "name": "eval_engine.py",
@@ -950,12 +1006,17 @@
     {
       "name": "finance_bridge.py",
       "path": "and_os/bin/finance_bridge.py",
-      "description": "finance_bridge.py — Analytical and Synchronization Gateway of the Financial Capital (AnD os v1.2.0). Provides a 100% local, hermetic (Air-Ga"
+      "description": "finance_bridge.py — Analytical and Synchronization Gateway of the Financial Capital (AnD os v1.7.0). Provides a 100% local, hermetic (Air-Ga"
     },
     {
       "name": "fix_webdav_sync_issues.py",
       "path": "and_os/bin/fix_webdav_sync_issues.py",
       "description": "fix_webdav_sync_issues.py — The complex fix of the problematic paths and the files for the stable synchronization of the WebDAV: 1. The repl"
+    },
+    {
+      "name": "flake_probe_2511.py",
+      "path": "and_os/bin/flake_probe_2511.py",
+      "description": "flake_probe_2511 — bounded deterministic probe for the 25.11 observed suite collection flake (26.11 cleanup wave, s6). History: one full-sui"
     },
     {
       "name": "fs_guard.py",
@@ -1010,7 +1071,7 @@
     {
       "name": "health_bridge.py",
       "path": "and_os/bin/health_bridge.py",
-      "description": "health_bridge.py — Unified analytical and synchronization gateway of the ANDREY OS family health (AnD os v1.2.0). Standards: - Rule #7: Dual"
+      "description": "health_bridge.py — Unified analytical and synchronization gateway of the AnD os family health (AnD os v1.7.0). Standards: - Rule #7: Dual"
     },
     {
       "name": "houdini_bridge.py",
@@ -1018,19 +1079,29 @@
       "description": "Houdini bridge facade (external composition; kernel sys_cli.py untouched, Rule #15). Commands (Rule #73 execution protocol): status [--json]"
     },
     {
+      "name": "hr_cards_git_commit.py",
+      "path": "and_os/bin/hr_cards_git_commit.py",
+      "description": "hr_cards_git_commit — the F2 (the 3.3.1 the POL-HR-19, the Task-B audit fix, dev_1796307124270): the scoped git the commit-if-dirty (the hou"
+    },
+    {
       "name": "hybrid_animatic_director.py",
       "path": "and_os/bin/hybrid_animatic_director.py",
-      "description": "hybrid_animatic_director.py — AI-Assisted Storyboard & 3D Animatic Assembler AnD os v1.2.0 — Studio Production & Narrative Layer (Island 4 &"
+      "description": "hybrid_animatic_director.py — AI-Assisted Storyboard & 3D Animatic Assembler AnD os v1.7.0 — Studio Production & Narrative Layer (Island 4 &"
     },
     {
       "name": "hybrid_comfyui_render.py",
       "path": "and_os/bin/hybrid_comfyui_render.py",
-      "description": "hybrid_comfyui_render.py — Multi-Pass 3D-to-AI Styler and ComfyUI Dispatcher AnD os v1.2.0 — Hybrid Production Layer (Island 7 & 3D Pipeline"
+      "description": "hybrid_comfyui_render.py — Multi-Pass 3D-to-AI Styler and ComfyUI Dispatcher AnD os v1.7.0 — Hybrid Production Layer (Island 7 & 3D Pipeline"
     },
     {
       "name": "image_ocr.py",
       "path": "and_os/bin/image_ocr.py",
       "description": "image_ocr.py - Thin facade delegating to the canonical hub module. Audit R4, P3 (R4-DUP-1): the ftrack/mattermost/OCR stack lived in two liv"
+    },
+    {
+      "name": "knowledge_promoter.py",
+      "path": "and_os/bin/knowledge_promoter.py",
+      "description": "knowledge_promoter.py — the canonical knowledge-promotion log writer (F-R, 02.12 full audit P2; wave W-FR-METRICS-0312, dev_1796282463440). "
     },
     {
       "name": "link_graph_orphans.py",
@@ -1040,7 +1111,7 @@
     {
       "name": "link_guard.py",
       "path": "and_os/bin/link_guard.py",
-      "description": "link_guard.py — Vault-wide wikilink integrity gate (CLI). AnD os v1.2.0 (R-2, 20.11). Named per the AGENTS.md Fast-Track contract (\"sys_cli "
+      "description": "link_guard.py — Vault-wide wikilink integrity gate (CLI). AnD os v1.7.0 (R-2, 20.11). Named per the AGENTS.md Fast-Track contract (\"sys_cli "
     },
     {
       "name": "manifest_projector.py",
@@ -1058,6 +1129,16 @@
       "description": "mattermost_sync.py - Thin facade delegating to the canonical hub module. Audit R4, P3 (R4-DUP-1): the ftrack/mattermost/OCR stack lived in t"
     },
     {
+      "name": "memory_canary.py",
+      "path": "and_os/bin/memory_canary.py",
+      "description": "memory_canary.py — R1 Memory Effectiveness Canary (guide-analysis, 22.11). Part of AnD os v1.7.0 (and_os/bin/). The memory pipeline has six "
+    },
+    {
+      "name": "memory_dream.py",
+      "path": "and_os/bin/memory_dream.py",
+      "description": "memory_dream.py — R6 Memory Dream: the deterministic nightly consolidator. Part of AnD os v1.7.0 (and_os/bin/). The memory layer (sys_cli le"
+    },
+    {
       "name": "mirror_collector.py",
       "path": "and_os/bin/mirror_collector.py",
       "description": "mirror_collector.py — Deterministic Monthly Telemetry Aggregator for AnD os (Island 6). Aggregates factual metrics across: 1. Studio Product"
@@ -1070,12 +1151,12 @@
     {
       "name": "obsidian_blueprint_generator.py",
       "path": "and_os/bin/obsidian_blueprint_generator.py",
-      "description": "obsidian_blueprint_generator.py — Generator of the reference architecture and plugins passport of Obsidian. AnD os v1.2.0 — Production Envir"
+      "description": "obsidian_blueprint_generator.py — Generator of the reference architecture and plugins passport of Obsidian. AnD os v1.7.0 — Production Envir"
     },
     {
       "name": "passport_sync_runner.py",
       "path": "and_os/bin/passport_sync_runner.py",
-      "description": "passport_sync_runner.py — Daily cron wrapper for the Island 7 passport sync. Runs the library-level PulsarPassportSync (and_os/lib/pulsar/pa"
+      "description": "passport_sync_runner.py — Passport sync wrapper for the Pulsar passports. Runs the library-level PulsarPassportSync (and_os/lib/pulsar/passp"
     },
     {
       "name": "pdf_twin_converter.py",
@@ -1090,7 +1171,7 @@
     {
       "name": "postmortem_analyzer.py",
       "path": "and_os/bin/postmortem_analyzer.py",
-      "description": "postmortem_analyzer.py — Production Bottleneck & Sprint Postmortem Analyzer AnD os v1.2.0 — Studio Production Layer (Island 5: Studio & Theor"
+      "description": "postmortem_analyzer.py — Production Bottleneck & Sprint Postmortem Analyzer AnD os v1.7.0 — Studio Production Layer (Island 5: Studio & Theor"
     },
     {
       "name": "proc_mesh.py",
@@ -1100,17 +1181,17 @@
     {
       "name": "project_manager.py",
       "path": "and_os/bin/project_manager.py",
-      "description": "project_manager.py — Universal Project & App Onboarding Dispatcher for AnD os v1.2.0. Automatically registers new projects in Nero/pulsar (I"
+      "description": "project_manager.py — Universal Project & App Onboarding Dispatcher for AnD os v1.7.0. Automatically registers new projects in Nero/pulsar (I"
     },
     {
       "name": "project_registry.py",
       "path": "and_os/bin/project_registry.py",
-      "description": "project_registry.py — Unified Registry of External Software Systems and Web Services, ANDREY OS (v1.1.0). Catalogs all autonomous external s"
+      "description": "project_registry.py — Unified Registry of External Software Systems and Web Services, AnD os (v1.1.0). Catalogs all autonomous external s"
     },
     {
       "name": "project_skeleton.py",
       "path": "and_os/bin/project_skeleton.py",
-      "description": "project_skeleton.py — Reference project skeleton generator (Skeleton Engine). AnD os v1.2.0 — Island 9 (Xcode / iOS Game Engineering) & Isla"
+      "description": "project_skeleton.py — Reference project skeleton generator (Skeleton Engine). AnD os v1.7.0 — Island 9 (Xcode / iOS Game Engineering) & Isla"
     },
     {
       "name": "projects_registry_sync.py",
@@ -1125,7 +1206,7 @@
     {
       "name": "quick_find.py",
       "path": "and_os/bin/quick_find.py",
-      "description": "quick_find.py — Fast Knowledge Retrieval Tool with Okapi BM25 & Bilingual Expansion AnD os v1.2.0 — Think in Code Knowledge Retrieval Engine"
+      "description": "quick_find.py — Fast Knowledge Retrieval Tool with Okapi BM25 & Bilingual Expansion AnD os v1.7.0 — Think in Code Knowledge Retrieval Engine"
     },
     {
       "name": "quick_verify.py",
@@ -1135,12 +1216,22 @@
     {
       "name": "refactor_cleaner.py",
       "path": "and_os/bin/refactor_cleaner.py",
-      "description": "refactor_cleaner.py - Safe Refactoring and Dead Code Cleaner for AnD os v1.2.0. Analyzes Python & Swift ASTs for unused functions, dead code"
+      "description": "refactor_cleaner.py - Safe Refactoring and Dead Code Cleaner for AnD os v1.7.0. Analyzes Python & Swift ASTs for unused functions, dead code"
     },
     {
       "name": "register_component.py",
       "path": "and_os/bin/register_component.py",
-      "description": "Component Lifecycle & Registration Engine (register_component.py) AnD os v1.2.0 - Modular Architecture Infrastructure The automated tool for"
+      "description": "Component Lifecycle & Registration Engine (register_component.py) AnD os v1.7.0 - Modular Architecture Infrastructure The automated tool for"
+    },
+    {
+      "name": "retention_registry_check.py",
+      "path": "and_os/bin/retention_registry_check.py",
+      "description": "retention_registry_check — validator for and_os/etc/var_retention.json (W-FIXPOOL-0312, F-ST-4 from AUDIT_DEEP_2026-12-03). Rule #72 (Data G"
+    },
+    {
+      "name": "routing_roi.py",
+      "path": "and_os/bin/routing_roi.py",
+      "description": "routing_roi.py — Router ROI logging and reporting (T2, guide-analysis 22.11). Measures the quality of skill routing: every routing decision "
     },
     {
       "name": "rules_compiler.py",
@@ -1170,7 +1261,7 @@
     {
       "name": "script_bible_extractor.py",
       "path": "and_os/bin/script_bible_extractor.py",
-      "description": "script_bible_extractor.py — Narrative IP & Script Bible Entity Extractor AnD os v1.2.0 — Narrative & Creative Layer (Island 4: Story & Books"
+      "description": "script_bible_extractor.py — Narrative IP & Script Bible Entity Extractor AnD os v1.7.0 — Narrative & Creative Layer (Island 4: Story & Books"
     },
     {
       "name": "script_chunker.py",
@@ -1183,6 +1274,11 @@
       "description": "sec_audit.py - Security Audit & OWASP Top-10 / Injection Scanner for AnD os. Performs AST and heuristic analysis on Python, Swift, Shell, an"
     },
     {
+      "name": "session_error_miner.py",
+      "path": "and_os/bin/session_error_miner.py",
+      "description": "session_error_miner.py — full-history error miner over OpenCode sessions. 25.11 (GO the operator): deep comprehensive audit, stage 0 — problem poo"
+    },
+    {
       "name": "session_gate.py",
       "path": "and_os/bin/session_gate.py",
       "description": "session_gate.py — Universal Session Gate & Domain Anchor Beacon. Acts as a SessionStart lifecycle hook for Antigravity & LLM agents. Injects"
@@ -1190,7 +1286,7 @@
     {
       "name": "skill_bus.py",
       "path": "and_os/bin/skill_bus.py",
-      "description": "skill_bus.py — Microkernel Skill Bus & Interop Engine (AnD os v1.2.0) Universal gateway for all 50 system skills: - inspect: zero-token arch"
+      "description": "skill_bus.py — Microkernel Skill Bus & Interop Engine (AnD os v1.7.0) Universal gateway for all system skills: - inspect: zero-token archite"
     },
     {
       "name": "skill_count_projector.py",
@@ -1200,7 +1296,12 @@
     {
       "name": "skill_dormancy_checker.py",
       "path": "and_os/bin/skill_dormancy_checker.py",
-      "description": "Skill Usage & Dormancy Analyzer AnD os v1.2.0 - Skill Governance (Rule №18) Parses and_os/lib/skills/telemetry.md, matches against all regis"
+      "description": "Skill Usage & Dormancy Analyzer AnD os v1.7.0 - Skill Governance (Rule №18) Parses and_os/lib/skills/telemetry.md, matches against all regis"
+    },
+    {
+      "name": "skill_metrics.py",
+      "path": "and_os/bin/skill_metrics.py",
+      "description": "skill_metrics.py — deterministic 7-vector skill-metrics compiler (F-R, 02.12 full audit P2; wave W-FR-METRICS-0312, dev_1796282463440). Repl"
     },
     {
       "name": "sos_auditor.py",
@@ -1215,7 +1316,7 @@
     {
       "name": "statusline.py",
       "path": "and_os/bin/statusline.py",
-      "description": "statusline.py — Dynamic kernel statusline (Runtime Statusline Beacon). AnD os v1.2.0 — Island 8 (Kernel & AND_Terminal :8099). Prints a comp"
+      "description": "statusline.py — Dynamic kernel statusline (Runtime Statusline Beacon). AnD os v1.7.0 — Island 8 (Kernel & AND_Terminal :8099). Prints a comp"
     },
     {
       "name": "sync_context.py",
@@ -1245,7 +1346,7 @@
     {
       "name": "system_dashboard.py",
       "path": "and_os/bin/system_dashboard.py",
-      "description": "system_dashboard.py — The Autonomous Interactive TUI Dashboard (AnD os v1.2.0 Live Top). Principles: Think in Code (Rule #16), the Rich TUI "
+      "description": "system_dashboard.py — The Autonomous Interactive TUI Dashboard (AnD os v1.7.0 Live Top). Principles: Think in Code (Rule #16), the Rich TUI "
     },
     {
       "name": "system_tools_map.py",
@@ -1255,7 +1356,12 @@
     {
       "name": "task_db_engine.py",
       "path": "and_os/bin/task_db_engine.py",
-      "description": "task_db_engine.py — Local Task Database and Vault Indexing Engine (SQLite Engine). Principle: Think in Code (Rule #16), Zero-Token Querying."
+      "description": "task_db_engine.py — Local Task Database and Vault Indexing Engine (SQLite Engine). W7-REMOVE (POL-12, 02.12): the task tracker is DISABLED ("
+    },
+    {
+      "name": "task_verify_cli.py",
+      "path": "and_os/bin/task_verify_cli.py",
+      "description": "task_verify_cli.py — R3 Executable-Done CLI (task-graph verify contracts). Part of AnD os v1.7.0 (and_os/bin/). The R3 mechanism (guide-anal"
     },
     {
       "name": "tasks_bridge.py",
@@ -1280,7 +1386,7 @@
     {
       "name": "temporal_consistency_guard.py",
       "path": "and_os/bin/temporal_consistency_guard.py",
-      "description": "temporal_consistency_guard.py — Frame Deflicker & Temporal Consistency Checker AnD os v1.2.0 — Quality & Animation Gate (Island 7 & Producti"
+      "description": "temporal_consistency_guard.py — Frame Deflicker & Temporal Consistency Checker AnD os v1.7.0 — Quality & Animation Gate (Island 7 & Producti"
     },
     {
       "name": "tg_career_fetcher.py",
@@ -1295,7 +1401,7 @@
     {
       "name": "ui_inspector.py",
       "path": "and_os/bin/ui_inspector.py",
-      "description": "ui_inspector.py — High-efficiency inspector of GUI/Dash/HTML components (ANDREY OS). Allows, without loading hundreds of code lines into the"
+      "description": "ui_inspector.py — High-efficiency inspector of GUI/Dash/HTML components (AnD os). Allows, without loading hundreds of code lines into the"
     },
     {
       "name": "vacuum_cleaner.py",
@@ -1308,6 +1414,11 @@
       "description": "validate_system.py — Modular master dispatcher of the self-diagnostics and audit of AnD os. Health Grid architecture (Ring 0 - Ring 4): - Ri"
     },
     {
+      "name": "var_compact.py",
+      "path": "and_os/bin/var_compact.py",
+      "description": "var_compact — T3 data-zone compactor CLI (R17, 24.11, the operator GO). Dispatcher over and_os/lib/var_compaction.py. Registered daily in etc/serv"
+    },
+    {
       "name": "vault_guard_hook.py",
       "path": "and_os/bin/vault_guard_hook.py",
       "description": "vault_guard_hook.py — Hardware-Level PreToolUse Governance Hook. Implements Dual-Speed Governance (Rule #19 Invariant): - Fast-Track (Core, "
@@ -1315,12 +1426,12 @@
     {
       "name": "vfs_bridge.py",
       "path": "and_os/bin/vfs_bridge.py",
-      "description": "vfs_bridge.py — CLI Router and Bridge for VFS Subsystem in AnD os v1.2.0. Part of AnD os Binary Bridges (and_os/bin/). Commands: sys_cli.py "
+      "description": "vfs_bridge.py — CLI Router and Bridge for VFS Subsystem in AnD os v1.7.0. Part of AnD os Binary Bridges (and_os/bin/). Commands: sys_cli.py "
     },
     {
       "name": "video_harness.py",
       "path": "and_os/bin/video_harness.py",
-      "description": "video_harness.py — Autonomous technical QC validator for video and passes (Video E2E Harness). AnD os v1.2.0 — Island 7 & 5 (Pulsar & CG Pro"
+      "description": "video_harness.py — Autonomous technical QC validator for video and passes (Video E2E Harness). AnD os v1.7.0 — Island 7 & 5 (Pulsar & CG Pro"
     },
     {
       "name": "video_scenes.py",
@@ -1338,6 +1449,11 @@
       "description": "Weeek Sync — extraction and analytics of the tasks from Weeek (Studio). Works without an API key via direct reading of the open Safari tabs ("
     },
     {
+      "name": "wikilink_triage.py",
+      "path": "and_os/bin/wikilink_triage.py",
+      "description": "wikilink_triage.py — wikilink triage (permanent module, 02.12). Promoted from the f7 core-finish wave scratch script (26.11, audit A1-7) by "
+    },
+    {
       "name": "xl_analyze.py",
       "path": "and_os/bin/xl_analyze.py",
       "description": "Excel/Google Sheets analyzer: reading formulas, links, structure. Run: python3 xl_analyze.py <path to file> [--sheet name] [--formulas] [--s"
@@ -1349,6 +1465,11 @@
     }
   ],
   "skills": [
+    {
+      "name": "agent-browser",
+      "path": "and_os/lib/skills/agent-browser/SKILL.md",
+      "description": "Use when interacting with websites or Electron/desktop apps exposed via CDP beyond HTTP probing: navigating pages, filling forms, clicking buttons, ta"
+    },
     {
       "name": "ai-rule",
       "path": "and_os/lib/skills/ai-rule/SKILL.md",
@@ -1362,7 +1483,7 @@
     {
       "name": "board-analyzer",
       "path": "and_os/lib/skills/board-analyzer/SKILL.md",
-      "description": "Use when parsing and analyzing visual boards (Canvas, Miro, FigJam) to extract cards, connections, and structured task graphs."
+      "description": "Use when parsing and analyzing visual boards (Canvas, Miro, FigJam) to extract cards, connections, and structured task graphs. (Weeek board workspaces"
     },
     {
       "name": "book-pipeline",
@@ -1382,17 +1503,17 @@
     {
       "name": "cg-core-consulting",
       "path": "and_os/lib/skills/cg-core-consulting/SKILL.md",
-      "description": "Use when auditing animation studio pipelines, diagnosing production bottlenecks, or formulating B2B CG advisory curricula."
+      "description": "Use when auditing animation studio pipelines, diagnosing production bottlenecks, or formulating B2B CG advisory curricula (advisory diagnosis -> curri"
     },
     {
       "name": "cg-pipeline",
       "path": "and_os/lib/skills/cg-pipeline/SKILL.md",
-      "description": "Use when executing multi-DCC production pipeline steps: procedural modeling, scene assembly, USD overrides, and master cutting."
+      "description": "Use when executing multi-DCC production pipeline steps: procedural modeling, scene assembly, USD overrides, master cutting, and spec-driven hard-surfa"
     },
     {
       "name": "clipping-finder",
       "path": "and_os/lib/skills/clipping-finder/SKILL.md",
-      "description": "Use when searching across raw clippings, web extracts, and unstructured articles in Clippings/ to extract core insights for active tasks."
+      "description": "Use when searching across raw clippings, web extracts, and unstructured articles in Clippings/ to extract core insights for active tasks. (multi-sourc"
     },
     {
       "name": "comfy-studio",
@@ -1427,12 +1548,12 @@
     {
       "name": "employee-hub",
       "path": "and_os/lib/skills/employee-hub/SKILL.md",
-      "description": "Use when evaluating artist competency scorecards, aggregating crew feedback, and auditing workload across studio departments."
+      "description": "Use when evaluating artist competency scorecards, aggregating crew feedback, and auditing workload across studio departments. (executive status report"
     },
     {
       "name": "external-skills-gateway",
       "path": "and_os/lib/skills/external-skills-gateway/SKILL.md",
-      "description": "Use when searching, inspecting, filtering, or integrating open-source agent skills from skills.sh, Vercel Labs, and GitHub into AnD os."
+      "description": "Use when searching, inspecting, filtering, or integrating open-source agent skills from skills.sh, Vercel Labs, and GitHub into AnD os (onboarding/sel"
     },
     {
       "name": "file-lifecycle",
@@ -1442,7 +1563,7 @@
     {
       "name": "ftrack-sync",
       "path": "and_os/lib/skills/ftrack-sync/SKILL.md",
-      "description": "Use when synchronizing project milestones, shot progress, asset statuses, and task assignments from Ftrack API for Mars and Kot productions."
+      "description": "Use when synchronizing project milestones, shot progress, asset statuses, and task assignments from Ftrack API for Mars and Kot productions (Ftrack AP"
     },
     {
       "name": "github-ops",
@@ -1462,7 +1583,7 @@
     {
       "name": "higgsfield-seedance-prompt",
       "path": "and_os/lib/skills/higgsfield-seedance-prompt/SKILL.md",
-      "description": "Use when engineering cinematic camera movement, lighting, and temporal coherence prompts for Higgsfield and Seedance video models."
+      "description": "Use when engineering cinematic camera movement, lighting, and temporal coherence prompts for Higgsfield and Seedance video models. (camera keyframe la"
     },
     {
       "name": "houdini-bridge",
@@ -1472,7 +1593,7 @@
     {
       "name": "investor-outreach",
       "path": "and_os/lib/skills/investor-outreach/SKILL.md",
-      "description": "Use when composing personalized investor pitches, grant applications (IRI, ON Media), and follow-up investment communications."
+      "description": "Use when composing personalized investor pitches, grant applications (IRI, ON Media), and follow-up investment communications. (personal financial ana"
     },
     {
       "name": "ios-game-builder",
@@ -1487,7 +1608,7 @@
     {
       "name": "mattermost-sync",
       "path": "and_os/lib/skills/mattermost-sync/SKILL.md",
-      "description": "Use when synchronizing studio chat channels, compiling daily communication digests, and isolating cross-departmental blockers."
+      "description": "Use when synchronizing studio chat channels, compiling daily communication digests, and isolating cross-departmental blockers (chat/communication dige"
     },
     {
       "name": "meetings-hub",
@@ -1510,6 +1631,11 @@
       "description": "Use when creating, validating, and maintaining Obsidian Bases (.base files) with views, reactive filters, formulas, and summaries for database-like ta"
     },
     {
+      "name": "obsidian-plugin-builder",
+      "path": "and_os/lib/skills/obsidian-plugin-builder/SKILL.md",
+      "description": "Use when scaffolding, implementing, building, deploying, or debugging custom Obsidian plugins (TypeScript, esbuild, bundled main.js) for the local vau"
+    },
+    {
       "name": "openmontage-builder",
       "path": "and_os/lib/skills/openmontage-builder/SKILL.md",
       "description": "Use when performing generative video assembly, timeline orchestration, reference-guided pacing cuts, and automated hardware-accelerated FFmpeg editing"
@@ -1517,12 +1643,12 @@
     {
       "name": "portfolio-summary",
       "path": "and_os/lib/skills/portfolio-summary/SKILL.md",
-      "description": "Use when analyzing personal multi-currency financial balances, investment brokerage assets, and monthly cashflow dynamics."
+      "description": "Use when analyzing personal multi-currency financial balances, investment brokerage assets, and monthly cashflow dynamics. (IP taxes are tax-complianc"
     },
     {
       "name": "prompt-improver",
       "path": "and_os/lib/skills/prompt-improver/SKILL.md",
-      "description": "Use when adapting Andrey's raw, handwritten, or voice-dictated prompts into precise structured agent tasks (5-block spec), or clarifying underspecifie"
+      "description": "Use when adapting the operator's raw, handwritten, or voice-dictated prompts into precise structured agent tasks (5-block spec), or clarifying underspecifie"
     },
     {
       "name": "reverse-engineer-anything",
@@ -1532,12 +1658,12 @@
     {
       "name": "skill-creator",
       "path": "and_os/lib/skills/skill-creator/SKILL.md",
-      "description": "Use when creating, validating, linting, updating, dieting, or routing-evaluating skills in AnD os. Enforces SKILL_MODULE_ABI v2.1, 8-Island architectu"
+      "description": "Use when creating, validating, linting, updating, dieting, or routing-evaluating skills in AnD os. Enforces SKILL_MODULE_ABI v2.1, 9-Island architectu"
     },
     {
       "name": "skill-router",
       "path": "and_os/lib/skills/skill-router/SKILL.md",
-      "description": "Use when arbitrating between competing domain skills and routing complex multi-step user prompts to the single primary skill."
+      "description": "Use when arbitrating between competing domain skills and routing complex multi-step user prompts to the single primary skill. (multi-step planning wit"
     },
     {
       "name": "status-report",
@@ -1557,7 +1683,7 @@
     {
       "name": "system-audit",
       "path": "and_os/lib/skills/system-audit/SKILL.md",
-      "description": "Use when running full 5-ring Health Grid integrity validations across filesystem syntax, knowledge graph, AST, and background daemons, auditing the in"
+      "description": "Use when running Health Grid integrity validations across the 5 rings, auditing the system's own quality gates (weakened tests, bare suppressions, inf"
     },
     {
       "name": "ta-bu-plan",
@@ -1567,12 +1693,12 @@
     {
       "name": "task-graph",
       "path": "and_os/lib/skills/task-graph/SKILL.md",
-      "description": "Use when querying the SQLite task index, managing priority blockers, computing dependency DAGs across all vault markdown TODOs, or publishing compiled"
+      "description": "Use when planning complex multi-step or cross-domain tasks: decomposing into a dependency DAG (Rule №20), binding primary skills and deterministic scr"
     },
     {
       "name": "tax-compliance",
       "path": "and_os/lib/skills/tax-compliance/SKILL.md",
-      "description": "Use when calculating individual entrepreneur (IP) taxes, self-employed declarations, social fund payments, and accounting records."
+      "description": "Use when calculating individual entrepreneur (IP) taxes, self-employed declarations, social fund payments, and accounting records. (personal balances "
     },
     {
       "name": "teach-hub",
@@ -1602,7 +1728,7 @@
     {
       "name": "weeek-hub",
       "path": "and_os/lib/skills/weeek-hub/SKILL.md",
-      "description": "Use when synchronizing Weeek project workspaces, identifying overdue task blockers, or balancing sprint kanban boards."
+      "description": "Use when synchronizing Weeek project workspaces, identifying overdue task blockers, or balancing sprint kanban boards (Weeek board workspaces only — F"
     }
   ]
 }

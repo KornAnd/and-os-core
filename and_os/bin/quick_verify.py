@@ -15,7 +15,11 @@ Phases:
   Phase 9: Canonical Port Map Gate (C16: allocation, services.json parity,
            supervised liveness)
   Phase 10: Bytecode Hygiene Sweep (R-5, 20.11: no __pycache__ outside the
-           allowed zones — pycache must never accumulate in the sovereign vault)
+           allowed zones — pycache must never accumulate in the sovereign
+           vault; 03.12 W-P10QUAR owner GO: self-healing QUARANTINE — every
+           found __pycache__ is moved to the canonical home trash (Rule #53),
+           the phase passes with a visible quarantine count and fails only
+           when a quarantine move itself fails)
 """
 
 import os
@@ -24,6 +28,7 @@ import ast
 import re
 import json
 import time
+import shutil
 import socket
 import argparse
 import subprocess
@@ -33,7 +38,7 @@ from typing import List, Dict, Any, Optional
 sys.dont_write_bytecode = True
 
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(SCRIPT_DIR, "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(SCRIPT_DIR, "../.."))
 if VAULT_ROOT not in sys.path:
     sys.path.insert(0, VAULT_ROOT)
 
@@ -101,11 +106,26 @@ def check_port_map(port_map_path: str, services_json_path: str) -> tuple:
 
     # Parity with services.json (the SSoT for supervised services)
     svc_ports: Dict[int, str] = {}
+    on_demand_ids: set = set()
     try:
         with open(services_json_path, "r", encoding="utf-8") as f:
             for s in json.load(f).get("services", []):
-                if s.get("port"):
+                # 23.11 A1: multi-port services expose a `ports` list
+                # (one process, several contours); every port in the list
+                # participates in the parity, not only the primary.
+                ports_list = s.get("ports")
+                if isinstance(ports_list, list) and ports_list:
+                    for p in ports_list:
+                        try:
+                            svc_ports[int(p)] = s.get("id", "?")
+                        except (TypeError, ValueError):
+                            continue
+                elif s.get("port"):
                     svc_ports[int(s["port"])] = s.get("id", "?")
+                # 27.11 (the operator GO): an on-demand resident may be idle —
+                # collected for the liveness exemption below.
+                if not s.get("autostart", True):
+                    on_demand_ids.add(s.get("id"))
         for port, sid in svc_ports.items():
             if port not in seen:
                 errors.append(
@@ -131,6 +151,13 @@ def check_port_map(port_map_path: str, services_json_path: str) -> tuple:
         except (KeyError, ValueError, TypeError):
             continue
         if entry.get("supervised"):
+            # 27.11 (the operator GO): an on-demand resident (autostart false in
+            # services.json) is legitimately idle between launches — the
+            # liveness requirement applies to always-on services only
+            # (the supervisor's probe is the liveness authority once an
+            # on-demand service is started).
+            if entry.get("service") in on_demand_ids:
+                continue
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=1.0):
                     pass
@@ -143,12 +170,23 @@ def check_port_map(port_map_path: str, services_json_path: str) -> tuple:
 
 
 class QuickVerifier:
-    def __init__(self, root_dir: str, target_paths: Optional[List[str]] = None, verbose: bool = False):
+    def __init__(self, root_dir: str, target_paths: Optional[List[str]] = None,
+                 verbose: bool = False, quarantine_root: Optional[str] = None):
         # Path (not str): the Phase 10 contract and the test suite use
         # `verifier.root_dir / "..."` path-joining (R-5, 20.11).
         self.root_dir = Path(os.path.abspath(root_dir))
         self.target_paths = target_paths or []
         self.verbose = verbose
+        # Phase 10 quarantine destination: the registered capped cache
+        # zone (Rule #72 channel `pycache_quarantine`; 03.12 W-FIX2:
+        # quarantined bytecode is regenerable, not data - the home
+        # trash's no-auto-delete Rule #53 semantics do not fit it and
+        # the per-suite-run canary inflow would grow the trash without
+        # bound). Injectable for hermetic tests so the unit suite never
+        # touches the real zone (Path, for the R-5 contract's
+        # path-joining; None -> the module default zone).
+        self.quarantine_root = (
+            Path(quarantine_root) if quarantine_root else None)
         self.results = {
             "phase0_toolchain": {"passed": True, "errors": [], "details": {}},
             "phase1_syntax": {"passed": True, "errors": []},
@@ -159,7 +197,10 @@ class QuickVerifier:
             "phase6_diff": {"passed": True, "files_changed": 0, "lines_added": 0, "lines_removed": 0},
             "phase7_memory": {"passed": True, "errors": [], "items_count": 0},
             "phase9_port_map": {"passed": True, "errors": [], "ports_checked": 0},
-            "phase10_pycache": {"passed": True, "errors": [], "pycache_dirs": 0}
+            "phase10_pycache": {"passed": True, "errors": [], "pycache_dirs": 0,
+                                "quarantined": 0, "quarantined_paths": []},
+            "phase11_doc_index": {"passed": True, "errors": [],
+                                  "skipped": False}
         }
 
     def _walk_code_files(self, dir_path: str, extensions: tuple) -> List[str]:
@@ -372,6 +413,18 @@ class QuickVerifier:
             if os.path.basename(f).startswith("test_") and f.endswith(".py")
         ]
         test_env = os.environ.copy()
+        # 29.11 (supervisor deep check, the operator GO): hermetic root for unit
+        # tests. The supervisor is launched by launchd
+        # (com.and_os.core_supervisor) with AND_VAULT_ROOT in its env;
+        # child_process_env() inherits it into EVERY cron child, and the core
+        # resolver honors AND_VAULT_ROOT over AND_ROOT — so
+        # test_invalid_explicit_and_root_fails_closed (which shadows only
+        # AND_ROOT) failed deterministically under the supervisor and passed
+        # from a plain shell (repro: 6 tests, same assert both ways). Strip
+        # the root overrides: the canonical root is discovered by marker
+        # files (root_config), never by an inherited ambient variable.
+        for var in ("AND_VAULT_ROOT", "AND_ROOT", "PULSAR_ROOT"):
+            test_env.pop(var, None)
         test_env["PYTHONPATH"] = f"{self.root_dir}:{test_env.get('PYTHONPATH', '')}"
         test_env["PYTHONDONTWRITEBYTECODE"] = "1"
         venv_python = os.path.join(self.root_dir, "and_os", ".venv", "bin", "python")
@@ -384,7 +437,16 @@ class QuickVerifier:
                 if p.returncode != 0:
                     self.results["phase4_tests"]["passed"] = False
                     rel = os.path.relpath(tf, self.root_dir)
-                    self.results["phase4_tests"]["errors"].append(f"{rel}: Test run failed with code {p.returncode}")
+                    # 29.11 (supervisor check, the operator GO): capture the child
+                    # output tail so a flaky failure is diagnosable from the
+                    # daemon log (previously only the exit code was kept and
+                    # the test_root_and_state_provenance flakes were invisible).
+                    detail = " ".join(
+                        l.strip() for l in (p.stdout or p.stderr or "").splitlines()
+                        if l.strip())
+                    self.results["phase4_tests"]["errors"].append(
+                        f"{rel}: Test run failed with code {p.returncode}"
+                        + (f" — {detail[-400:]}" if detail else ""))
             except (OSError, subprocess.SubprocessError) as e:
                 self.results["phase4_tests"]["passed"] = False
                 self.results["phase4_tests"]["errors"].append(f"{tf}: Execution error: {e}")
@@ -497,8 +559,10 @@ class QuickVerifier:
             if not os.path.exists(os.path.join(self.root_dir, "Nero")):
                 self.results["phase7_memory"]["passed"] = True
                 self.results["phase7_memory"]["items_count"] = 0
+                self.results["phase7_memory"]["canary"] = {"skipped": "standalone kernel (no knowledge vault)"}
                 return
             self.results["phase7_memory"]["passed"] = False
+            self.results["phase7_memory"]["canary"] = {"skipped": "missing quick_knowledge_db.json"}
             self.results["phase7_memory"]["errors"].append("Missing Clippings/quick_knowledge_db.json index file.")
             return
 
@@ -522,6 +586,27 @@ class QuickVerifier:
         except Exception as e:
             self.results["phase7_memory"]["passed"] = False
             self.results["phase7_memory"]["errors"].append(f"Failed to read quick_knowledge_db.json: {e}")
+
+        # R1 memory canary (guide-analysis 22.11): deterministic store-to-
+        # retrieve proof that the memory layer is effective, not merely
+        # populated. The canary cleans up after itself (note -> .trash,
+        # index entry removed), so it leaves no residue.
+        try:
+            from and_os.bin.memory_canary import run_memory_canary
+            canary = run_memory_canary(vault_root=self.root_dir)
+            self.results["phase7_memory"]["canary"] = canary
+            if canary.get("status") != "pass":
+                self.results["phase7_memory"]["passed"] = False
+                self.results["phase7_memory"]["errors"].append(
+                    f"Memory canary FAILED (memory populated but not effective): "
+                    f"{canary.get('errors')}"
+                )
+        except Exception as e:
+            # A canary crash must not be silent: the gate goes red with a reason.
+            crash_msg = f"Memory canary crashed: {e}"
+            self.results["phase7_memory"]["canary"] = {"status": "fail", "errors": [str(e)]}
+            self.results["phase7_memory"]["passed"] = False
+            self.results["phase7_memory"]["errors"].extend([crash_msg])
 
 
     def run_phase8_rules_freshness(self) -> None:
@@ -611,13 +696,19 @@ class QuickVerifier:
         }
 
     def run_phase10_pycache(self) -> None:
-        """Phase 10: Bytecode Hygiene Sweep (R-5, 20.11).
+        """Phase 10: Bytecode Hygiene Sweep (R-5, 20.11; 03.12 W-P10QUAR).
 
-        The sovereign vault must never accumulate __pycache__: every Python
-        entry point sets sys.dont_write_bytecode / PYTHONDONTWRITEBYTECODE=1.
-        Recurring incidents (4 in 2 days, 20.11) came from external test
-        runners (parallel sessions) that do not honor the env var. Allowed
-        zones (interpreter / dependency / trash trees) are skipped.
+        The sovereign vault must never accumulate __pycache__. The known
+        writer (Blender embedded python, S-19) ignores every env guard, so a
+        detection-only gate would stay RED forever on every suite window and
+        desensitize the operator (owner decision 03.12: auto-quarantine over
+        permanent RED). This phase is now a self-healing sweep: every found
+        __pycache__ is moved to the canonical home trash (Rule #53:
+        move-never-delete) and the phase PASSES with a visible quarantine
+        count — the count is the early-warning signal for any NEW writer.
+        A failed quarantine move is the only blocking defect (the vault
+        would still be dirty). Allowed zones (interpreter / dependency /
+        trash trees) are skipped and never quarantined.
         """
         allowed = {".venv", "venv", "node_modules", ".trash", "Trash",
                    ".git", ".archive", ".space", ".obsidian"}
@@ -627,13 +718,99 @@ class QuickVerifier:
             if "__pycache__" in dirs:
                 rel = os.path.relpath(os.path.join(root, "__pycache__"), self.root_dir)
                 found.append(rel)
-                if len(found) >= 25:
-                    break
+        # Collect first, quarantine second: never mutate the tree
+        # mid-walk. No cap here (the R-5 report cap was for the error
+        # list only) - the invariant must be actually enforced for every
+        # leak, not 25 of N.
+        # 03.12 W-FIX2: the move+prune mechanics live in the shared
+        # and_os/lib/vfs/pycache_quarantine.py SSoT (also consumed by
+        # the cg_workspace blender_adapter sweep) - one quarantine
+        # semantic, one cap, one zone. Lazy import: no module-order
+        # coupling (house pattern).
+        from and_os.lib.vfs import pycache_quarantine as _pq
+        summary = _pq.quarantine_pycache_dirs(
+            [(os.path.join(self.root_dir, rel), rel) for rel in found],
+            zone=self.quarantine_root or _pq.DEFAULT_ZONE)
+        errors = [
+            f"__pycache__ quarantine FAILED (vault still dirty): "
+            f"{f['path']}: {f['error']}" for f in summary["failed"]]
         self.results["phase10_pycache"] = {
-            "passed": not found,
-            "errors": [f"__pycache__ leaked into vault: {p}" for p in found],
+            "passed": not errors,
+            "errors": errors,
             "pycache_dirs": len(found),
+            "quarantined": len(summary["quarantined"]),
+            "quarantined_paths": summary["quarantined"],
         }
+
+    def run_phase11_doc_index_freshness(self) -> None:
+        """Phase 11: SSoT doc line-index freshness gate (T10, 23.11).
+
+        A stale or missing doc_line_index.json is RED on purpose (no
+        auto-heal): the rebuild is an explicit act (doc_line_index.py
+        build), unlike the rules index which has an auto-heal compiler.
+        Absent script AND index = standalone mode -> skip (green).
+        """
+        self.results["phase11_doc_index"] = {
+            "passed": True, "errors": [], "skipped": False}
+        script = os.path.join(self.root_dir, "and_os", "bin",
+                              "doc_line_index.py")
+        index = os.path.join(self.root_dir, "and_os", "etc",
+                             "doc_line_index.json")
+        if not (os.path.exists(script) and os.path.exists(index)):
+            self.results["phase11_doc_index"]["skipped"] = True
+            return
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                "doc_line_index_under_verify", script)
+            dli = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(dli)
+            ok, msg = dli.verify_freshness(self.root_dir)
+            self.results["phase11_doc_index"]["message"] = msg
+            if not ok:
+                self.results["phase11_doc_index"]["passed"] = False
+                self.results["phase11_doc_index"]["errors"].append(
+                    f"Doc line-index stale: {msg}")
+        except (OSError, ValueError) as err:
+            self.results["phase11_doc_index"]["passed"] = False
+            self.results["phase11_doc_index"]["errors"].append(
+                f"Doc line-index check unavailable: "
+                f"{err.__class__.__name__}: {err}")
+
+    def run_phase12_code_index_freshness(self) -> None:
+        """Phase 12: SSoT code symbol-index freshness gate (T10 ext, 25.11).
+
+        A stale or missing code_line_index.json is RED on purpose (no
+        auto-heal): the rebuild is an explicit act (code_line_index.py
+        build), mirroring the doc index contract (phase 11). Absent script
+        AND index = standalone mode -> skip (green).
+        """
+        self.results["phase12_code_index"] = {
+            "passed": True, "errors": [], "skipped": False}
+        script = os.path.join(self.root_dir, "and_os", "bin",
+                              "code_line_index.py")
+        index = os.path.join(self.root_dir, "and_os", "etc",
+                             "code_line_index.json")
+        if not (os.path.exists(script) and os.path.exists(index)):
+            self.results["phase12_code_index"]["skipped"] = True
+            return
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                "code_line_index_under_verify", script)
+            cli = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cli)
+            ok, msg = cli.verify_freshness(self.root_dir)
+            self.results["phase12_code_index"]["message"] = msg
+            if not ok:
+                self.results["phase12_code_index"]["passed"] = False
+                self.results["phase12_code_index"]["errors"].append(
+                    f"Code symbol-index stale: {msg}")
+        except (OSError, ValueError) as err:
+            self.results["phase12_code_index"]["passed"] = False
+            self.results["phase12_code_index"]["errors"].append(
+                f"Code symbol-index check unavailable: "
+                f"{err.__class__.__name__}: {err}")
 
     def verify(self) -> Dict[str, Any]:
         t0 = time.time()
@@ -650,6 +827,8 @@ class QuickVerifier:
         self.run_phase8_rules_freshness()
         self.run_phase9_port_map()
         self.run_phase10_pycache()
+        self.run_phase11_doc_index_freshness()
+        self.run_phase12_code_index_freshness()
 
         elapsed = round(time.time() - t0, 3)
 
@@ -662,6 +841,8 @@ class QuickVerifier:
             and self.results["phase7_memory"]["passed"]
             and self.results["phase9_port_map"]["passed"]
             and self.results["phase10_pycache"]["passed"]
+            and self.results["phase11_doc_index"]["passed"]
+            and self.results["phase12_code_index"]["passed"]
         )
 
         return {
@@ -692,10 +873,33 @@ def format_report(summary: Dict[str, Any]) -> str:
         p9_str = f"🟢 PASS ({p9['ports_checked']} ports)"
     else:
         p9_str = "🔴 FAIL"
+    p10 = res.get("phase10_pycache", {})
+    if not p10.get("passed", True):
+        p10_str = "🔴 FAIL (quarantine error)"
+    elif p10.get("quarantined"):
+        # Self-healed (03.12 W-P10QUAR): the vault is clean; the visible
+        # count is the early-warning signal for a recurring/new writer.
+        p10_str = f"🟢 PASS ({p10['quarantined']} quarantined)"
+    else:
+        p10_str = "🟢 PASS"
+    p11 = res.get("phase11_doc_index", {})
+    if p11.get("skipped"):
+        p11_str = "🟡 SKIP (standalone: no doc index)"
+    elif p11.get("passed"):
+        p11_str = "🟢 PASS"
+    else:
+        p11_str = "🔴 FAIL"
+    p12 = res.get("phase12_code_index", {})
+    if p12.get("skipped"):
+        p12_str = "🟡 SKIP (standalone: no code index)"
+    elif p12.get("passed"):
+        p12_str = "🟢 PASS"
+    else:
+        p12_str = "🔴 FAIL"
 
     lines = [
         "┌─────────────────────────────────────────────────────────────┐",
-        f"│  🔍 Quick Verification Loop (Pre-Flight 11-Phase)  {summary['elapsed_seconds']}s   │",
+        f"│  🔍 Quick Verification Loop (Pre-Flight 13-Phase)  {summary['elapsed_seconds']}s   │",
         "├─────────────────────────────────────────────────────────────┤",
         f"│  Overall Status   : {status_icon:<39} │",
         f"│  Files Scanned    : {summary['scanned_files_count']:<39} │",
@@ -710,7 +914,9 @@ def format_report(summary: Dict[str, Any]) -> str:
         f"│  Phase 7: Memory Loop      : {p7_str:<32} │",
         f"│  Phase 8: Rules Freshness  : {('🟢 PASS' if res.get('phase8_rules', {}).get('passed') else '🔴 FAIL'):<32} │",
         f"│  Phase 9: Port Map Gate    : {p9_str:<32} │",
-        f"│  Phase 10: Bytecode Sweep  : {('🟢 PASS' if res.get('phase10_pycache', {}).get('passed') else '🔴 FAIL'):<32} │",
+        f"│  Phase 10: Bytecode Sweep  : {p10_str:<32} │",
+        f"│  Phase 11: Doc Index Fresh : {p11_str:<32} │",
+        f"│  Phase 12: Code Index Fresh: {p12_str:<32} │",
         "└─────────────────────────────────────────────────────────────┘"
     ]
 
@@ -723,6 +929,8 @@ def format_report(summary: Dict[str, Any]) -> str:
         + res["phase7_memory"]["errors"]
         + res["phase9_port_map"]["errors"]
         + res.get("phase10_pycache", {}).get("errors", [])
+        + res.get("phase11_doc_index", {}).get("errors", [])
+        + res.get("phase12_code_index", {}).get("errors", [])
     )
     if all_errors:
         lines.append("\n🚨 CRITICAL DEFECTS:")

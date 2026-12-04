@@ -38,9 +38,6 @@ DIR_VAR = os.path.join(AND_OS_ROOT, "var")
 DIR_DB = os.path.join(DIR_VAR, "db")
 DIR_LOG = os.path.join(DIR_VAR, "log")
 DIR_RUN = os.path.join(DIR_VAR, "run")
-DIR_MODULES = os.path.join(DIR_LIB, "modules")
-DIR_SKILLS = os.path.join(DIR_LIB, "skills")
-DIR_TERMINAL = os.path.join(DIR_OPT, "terminal")
 
 def resolve_path(relative_or_absolute: str) -> str:
     """Safely resolves path relative to VAULT_ROOT if not absolute."""

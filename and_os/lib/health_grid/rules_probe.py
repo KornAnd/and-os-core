@@ -184,6 +184,20 @@ def telemetry_ctx_findings(telemetry_text: str, strict_from: str) -> Tuple[List[
         if len(parts) < 6 or not DATE_RE.match(parts[0]):
             continue
         date, mode, ctx = parts[0], parts[1], parts[5]
+        # 27.11 core-link audit (F-A2 root cause): the journal is
+        # pipe-delimited and written by LLM sessions. A literal '|' inside
+        # ANY field shifts the row — a shift AFTER ctx is invisible to the
+        # vocabulary check below, so the field count is the invariant that
+        # catches a stray pipe anywhere. Contract: exactly 12 fields (the
+        # 27.11 audit verified all 519 live rows conform; the pre-strict
+        # rows follow the existing advisory boundary).
+        if len(parts) != 12:
+            message = (f"telemetry L{line_no} [{date}] field count "
+                       f"{len(parts)} != 12 (stray '|' in a field?)")
+            if date >= strict_from:
+                errors.append(message)
+            else:
+                warnings.append(message + " (pre-enforcement, advisory)")
         allowed = CTX_BUDGET.get(mode)
         if allowed is None:
             continue
@@ -245,9 +259,15 @@ class RulesProbe:
                 f"stub registry drift: unexpected restored={missing}, missing from disk={extra} "
                 f"(actual={len(actual_stubs)}, declared={len(declared_stubs)})")
         if len(actual_stubs) > 0:
+            # 03.12 (W-FIXPOOL-0312, the operator GO): the old wording claimed a
+            # "monthly DoD per Rule #34: 0" that does not exist in Rule #34
+            # (24.11 audit verdict: distorted). These are restored-section
+            # provenance notes; the full redaction is a CONTENT backlog task
+            # tracked in etc/rules_probe.json (drift = probe error above).
             result.warnings.append(
-                f"{len(actual_stubs)} rules still carry the 2026-11-11 backlog footer "
-                f"(monthly DoD per Rule #34: 0) — advisory, tracked in the registry")
+                f"{len(actual_stubs)} rules carry the 2026-11-11 restoration "
+                f"provenance footer (full redaction is a content backlog task, "
+                f"tracked in etc/rules_probe.json stub registry) — advisory")
 
         # (b) verbatim duplicate normative lines
         shared = shared_normative_lines(rules_text)

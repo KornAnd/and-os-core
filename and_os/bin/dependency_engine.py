@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 dependency_engine.py — Unified System Dependency Analyzer & Cascade Synchronizer.
-AnD os v1.2.0 (Pillar II & VI: Full Information Dependency & Automatic Propagation Gate).
+AnD os v1.7.0 (Pillar II & VI: Full Information Dependency & Automatic Propagation Gate).
 
 Purpose:
 1. The building of the full graph of the informational and the functional dependencies (Directed Dependency Graph):
@@ -84,7 +84,7 @@ SYSTEM_DEPENDENCY_SPEC = {
         "affects": []
     },
     "and_os/etc/KNOWLEDGE_ISLANDS_GRAPH.md": {
-        "role": "8-Island Topology & Bridges",
+        "role": "9-Island Topology & Bridges",
         "category": "Graph",
         "depends_on": ["and_os/etc/SYSTEM_MAP.md", "CONTEXT.md"],
         "affects": []
@@ -136,7 +136,7 @@ SYSTEM_DEPENDENCY_SPEC = {
     "Nero/profile/health/my/health_diagnostics.md": {
         "role": "Single Source of Clinical Truth",
         "category": "Health Truth",
-        "depends_on": ["and_os/var/telemetry_sync/week_*.json", "Nero/profile/health/my/weight/weight.md"],
+        "depends_on": ["Nero/profile/health/my/telemetry_sync/*/week_*.json", "Nero/profile/health/my/weight/weight.md"],
         "affects": ["Nero/profile/health/health.md", "Nero/profile/sport/medical_gate.md", "and_os/etc/SYSTEM_HOLISTIC_INTEGRATION.md"]
     },
     "and_os/etc/SYSTEM_HOLISTIC_INTEGRATION.md": {
@@ -395,7 +395,7 @@ def main() -> None:
         if args.json:
             print(json.dumps(scan, indent=2, ensure_ascii=False))
         else:
-            print("=== 🕸️ AnD os v1.2.0 DEPENDENCY ANALYSIS ===")
+            print("=== 🕸️ AnD os v1.7.0 DEPENDENCY ANALYSIS ===")
             print(f"📦 The managed key nodes: {scan['total_managed_nodes']}")
             print(f"⚡ The active skills: {scan['active_skills_count']}")
             print(f"📁 The CONTEXT.md navigators: {scan['contexts_count']}")

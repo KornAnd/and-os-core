@@ -1,6 +1,6 @@
 """
 dispatcher.py — Core In-Process Operation Registry & Secure Dispatcher
-AnD os v1.2.0 — Core Architecture Layer (Unix-Grade Microkernel Dispatch)
+AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Microkernel Dispatch)
 
 Defines:
   - OperationHandler: Callable interface (OperationRequest -> OperationResult)
@@ -32,11 +32,6 @@ OperationHandler = Callable[[OperationRequest], OperationResult]
 
 class RegistryError(RuntimeError):
     """Raised when an operation cannot be registered or resolved."""
-    pass
-
-
-class DispatchError(RuntimeError):
-    """Raised on critical dispatcher pipeline failures."""
     pass
 
 

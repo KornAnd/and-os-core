@@ -1,6 +1,6 @@
 ---
 name: skill-router
-description: "Use when arbitrating between competing domain skills and routing complex multi-step user prompts to the single primary skill."
+description: "Use when arbitrating between competing domain skills and routing complex multi-step user prompts to the single primary skill. (multi-step planning with a dependency DAG, critical paths, and vertical-slice tickets is task-graph)"
 version: "1.0.0"
 lifecycle: ACTIVE
 ttl: STATIC
@@ -54,6 +54,7 @@ Context is a strict token budget, not an unlimited resource. Budgets per mode:
 - [ ] Minimum sufficient skill set selected, not all keyword matches
 - [ ] Primary skill does not conflict with anti-triggers
 - [ ] Context budget and transition justified
+- [ ] **ROI-запись (T2, 23.11):** после завершения маршрутизированной задачи — одна команда `and_os/.venv/bin/python3 and_os/bin/sys_cli.py routing log --skill <primary> --outcome <success|redone|misroute> [--note ...]`; ежемесячно (с месячным аудитом) — `sys_cli.py routing report`: recurring misroute-классы (2+ повтора одного скилла с тем же префиксом note) = кандидаты на новый скилл/правило/секцию (прецедент P1-1 research-сабагента, 22.11)
 
 ## Anti-Triggers & Constraints
 - Do not trigger a skill solely based on a single isolated keyword without a matching task goal

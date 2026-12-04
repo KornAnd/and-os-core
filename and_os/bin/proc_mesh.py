@@ -3,7 +3,7 @@
 proc_mesh.py — Generation and reading of the virtual state space (/proc mesh).
 Principle: Think in Code (Rule #16), 0-Token State Reading, Linux-style proc files.
 
-On-demand service (Andrey's decision 13.11, audit F1): run via
+On-demand service (the operator's decision 13.11, audit F1): run via
 `sys_cli daemon trigger proc_mesh` — the 60s cron cadence is retired.
 
 Files are generated in and_os/proc/ (single canonical writer — the kernel

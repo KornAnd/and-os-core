@@ -76,9 +76,15 @@ def scan_actionable(root: str, exclude_path: str = "") -> list:
     if not os.path.isdir(root):
         fail_usage(f"scan root is not a directory: {root}")
     exclude_abs = os.path.abspath(exclude_path) if exclude_path else ""
+    # 03.12 W-FIX3 (F-SEC-2): same self-exclusion as security_scan.main()
+    # (the pattern corpus is not a scan target) — one semantics in both
+    # code paths, so the baseline diff never carries self-hit noise.
+    scanner_self = os.path.abspath(security_scan.__file__)
     findings = []
     for path in security_scan.iter_files([root]):
         if exclude_abs and os.path.abspath(path) == exclude_abs:
+            continue
+        if os.path.abspath(path) == scanner_self:
             continue
         security_scan.scan_file(path, findings)
     for path in security_scan.iter_agent_docs([root]):

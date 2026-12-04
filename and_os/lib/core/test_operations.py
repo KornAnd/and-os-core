@@ -1,6 +1,6 @@
 """
 test_operations.py — Unit Tests for Canonical Microkernel Operations
-AnD os v1.2.0 — Core Architecture Layer (Unix-Grade Microkernel Operations)
+AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Microkernel Operations)
 """
 
 import unittest

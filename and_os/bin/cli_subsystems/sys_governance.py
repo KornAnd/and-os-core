@@ -21,7 +21,7 @@ class GovernanceSubsystem(BaseSubsystem):
         p_ver.add_argument("--verbose", "-v", action="store_true", help="Expanded report output")
 
         # audit
-        p_audit = subparsers.add_parser("audit", help="Run the 16-vector audit of the AnD os v1.2.0 system")
+        p_audit = subparsers.add_parser("audit", help="Run the 16-vector audit of the AnD os v1.7.0 system")
         p_audit.add_argument("--fix", action="store_true", help="Automatic repair of basic errors (L1-L3)")
         p_audit.add_argument("--compact", action="store_true", help="Compact output to save context")
         p_audit.add_argument("--json", action="store_true", help="JSON format output")
@@ -46,7 +46,10 @@ class GovernanceSubsystem(BaseSubsystem):
 
         # rules
         p_rules = subparsers.add_parser("rules", help="Compilation and audit of the rules fast index (Rules Fast Index)")
-        p_rules.add_argument("action", nargs="?", choices=["compile", "audit", "verify", "diff"], default="compile", help="Action over the rules index")
+        # S-07 (25.11): the action set must match rules_compiler.py's real
+        # actions (compile/verify/status) and the monolithic parser — the
+        # fast path advertised phantom "audit"/"diff" actions and hid status.
+        p_rules.add_argument("action", nargs="?", choices=["compile", "verify", "status"], default="compile", help="Action over the rules index")
 
     @classmethod
     def execute(cls, args: Any) -> int:

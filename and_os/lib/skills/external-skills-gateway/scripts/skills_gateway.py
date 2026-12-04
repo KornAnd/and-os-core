@@ -210,7 +210,7 @@ def vet_skill(repo: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="External Agent Skills Gateway (AnD os v1.2.0)")
+    parser = argparse.ArgumentParser(description="External Agent Skills Gateway (AnD os v1.7.0)")
     subparsers = parser.add_subparsers(dest="command")
 
     p_search = subparsers.add_parser("search", help="Search open skills repository")

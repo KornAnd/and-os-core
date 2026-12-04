@@ -1,6 +1,6 @@
 """
 state.py — Provenance-Aware State Manager & Core SQLite Metadata Store
-AnD os v1.2.0 — Core Architecture Layer (Truth in State Standard)
+AnD os v1.7.0 — Core Architecture Layer (Truth in State Standard)
 
 Replaces synthetic default states with explicit provenance:
   - StateFreshness (VERIFIED, CACHED, STALE, UNKNOWN)
@@ -13,8 +13,10 @@ Replaces synthetic default states with explicit provenance:
 from __future__ import annotations
 
 import os
+import fcntl
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -25,6 +27,9 @@ from and_os.lib.core.vfs import DIR_VAR
 
 STATE_FILE = os.path.join(DIR_VAR, "domain_states.json")
 CORE_DB_FILE = os.path.join(DIR_VAR, "core_state.db")
+# 29.11 GO: the lock file serializing the domain-state RMW cycle (inert,
+# never a state carrier; Rule #72: var_retention.json).
+STATE_LOCK_FILE = STATE_FILE + ".lock"
 
 
 class StateFreshness(str, Enum):
@@ -158,6 +163,13 @@ def load_states() -> Dict[str, Any]:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
             if not isinstance(data, dict):
+                # f7 (26.11 core finish, A2b): a non-dict state file is
+                # corruption, not "no state" - announce it (the contract
+                # is preserved: UNKNOWN, never synthetic facts).
+                sys.stderr.write(
+                    f"[state] WARNING: {STATE_FILE} is not a JSON object "
+                    f"(top-level {type(data).__name__}); returning empty "
+                    f"cache, no synthetic facts.\n")
                 return {}
             # Attach provenance if missing in legacy records
             for d_name, d_val in data.items():
@@ -169,7 +181,14 @@ def load_states() -> Dict[str, Any]:
                         freshness=StateFreshness.CACHED,
                     ).to_dict()
             return data
-    except Exception:
+    except Exception as err:
+        # f7 (26.11 core finish, A2b): the corrupt-JSON path used to return
+        # {} silently - the 26.11 audit flagged it because "no state yet"
+        # and "state file destroyed" became indistinguishable. Loud now.
+        sys.stderr.write(
+            f"[state] WARNING: failed to load {STATE_FILE}: "
+            f"{type(err).__name__}: {err}; returning empty cache, "
+            f"no synthetic facts.\n")
         return {}
 
 
@@ -203,6 +222,25 @@ def get_domain_state(domain: str) -> Dict[str, Any]:
     return create_unknown_domain_state(domain)
 
 
+@contextmanager
+def _state_lock():
+    """29.11 GO: exclusive lock around the domain-state read-modify-write.
+
+    load_states/save_states are atomic individually, but the RMW of
+    set_domain_state is not: two concurrent writers (kernel daemon,
+    quick_verify, this API) each read the whole file, mutate one key, and
+    the second save clobbers the first (lost update). A single lock file
+    serializes the cycle; it is inert (Rule #72: var_retention.json).
+    """
+    os.makedirs(os.path.dirname(STATE_LOCK_FILE), exist_ok=True)
+    with open(STATE_LOCK_FILE, "a+") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+
 def set_domain_state(
     domain: str,
     key: str,
@@ -212,31 +250,32 @@ def set_domain_state(
     """
     Updates a key in a domain state record with verified provenance.
     """
-    states = load_states()
-    now_iso = datetime.now(timezone.utc).isoformat()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    with _state_lock():
+        states = load_states()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    if domain not in states:
-        states[domain] = {
-            "domain": domain,
-            "status": "ACTIVE",
-            "last_updated": now_str,
-            "_provenance": ProvenanceRecord(
-                source=source_evidence,
-                observed_at=now_iso,
-                source_updated_at=now_str,
-                freshness=StateFreshness.VERIFIED,
-            ).to_dict()
-        }
+        if domain not in states:
+            states[domain] = {
+                "domain": domain,
+                "status": "ACTIVE",
+                "last_updated": now_str,
+                "_provenance": ProvenanceRecord(
+                    source=source_evidence,
+                    observed_at=now_iso,
+                    source_updated_at=now_str,
+                    freshness=StateFreshness.VERIFIED,
+                ).to_dict()
+            }
 
-    states[domain][key] = value
-    states[domain]["last_updated"] = now_str
-    states[domain]["_provenance"] = ProvenanceRecord(
-        source=source_evidence,
-        observed_at=now_iso,
-        source_updated_at=now_str,
-        freshness=StateFreshness.VERIFIED,
-    ).to_dict()
+        states[domain][key] = value
+        states[domain]["last_updated"] = now_str
+        states[domain]["_provenance"] = ProvenanceRecord(
+            source=source_evidence,
+            observed_at=now_iso,
+            source_updated_at=now_str,
+            freshness=StateFreshness.VERIFIED,
+        ).to_dict()
 
-    save_states(states)
+        save_states(states)
     return states[domain]

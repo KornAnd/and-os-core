@@ -1,10 +1,10 @@
 ---
 name: memory
 description: "Use when orchestrating closed-loop memory in AnD os: running Pre-flight Recall to retrieve negative constraints, Post-flight Learning to crystallize solutions via sys_cli learn, managing accumulated memory (review, prune, export digests), or recording irreversible architectural, business, and personal decisions (ADRs)."
-version: "2.0.0"
+version: "2.1.1"
 lifecycle: ACTIVE
-ttl: VOLATILE
-reviewed: 2026-11-15
+ttl: STATIC
+reviewed: 2026-12-04
 domain: knowledge
 island: 1
 context_tier: WORK
@@ -19,6 +19,7 @@ probe_cmd: "test -d and_os/lib/skills/memory"
 - [[Clippings/quick_knowledge_db|quick_knowledge_db — In-memory BM25 index (<15ms)]]
 - [[Nero/profile/my/decision_log|decision_log.md — ADR registry]]
 - [[and_os/lib/skills/ROUTING|ROUTING — Skills routing and domain arbitration]]
+- [[and_os/lib/skills/memory/references/HANDOFF_PROTOCOL|Handoff Protocol — cross-session continuity bridge]]
 
 **Scope:** universal memory engine enforcing **Rule #13 (Retrieval → Context → Execution → Memory)** and **Rule #7 (Closed-Loop Life Cycle)**: four deterministic modes (C11: decision-log absorbed as M4).
 
@@ -64,6 +65,19 @@ Formal Architecture Decision Records for irreversible architectural/business/tec
 ```
 Anti: no ADR for trivial fixes without long-term blast radius; never present an agent recommendation as an adopted decision.
 
+### Mode 5: Memory Effectiveness (R1, guide-analysis 22.11)
+Memory is healthy only if it is **effective, not merely populated** (six-stage pipeline: captured ➔ stored ➔ indexed ➔ retrievable ➔ injected ➔ effective; each arrow can fail without raising an error).
+```bash
+# Canary: synthetic record sown through the REAL store path must be
+# retrieved through the REAL retrieval path (BM25), then cleaned up
+# (note -> .trash, index entry removed). Red line in quick_verify Phase 7.
+python3 and_os/bin/sys_cli.py memory canary
+# Expected: {"status": "pass", "retrieved": true, "rank": >=1, "cleaned_up": true}
+```
+**recall_hits (mandatory on task telemetry lines, 22.11):** every WORK/STRATEGIC/SYSTEM telemetry line records the Pre-flight Recall outcome in the `recall` field: `-` (no recall performed — flag as a Rule #13 deviation), `hit:N` (N results found), `used:N` (N results actually changed the work). Memory without recorded recall = memory theater.
+**Quarterly A/B:** before trusting any "memory helps" claim, run the A/B protocol on 3 representative tasks (memory on/off, resolve-rate fixed in the report): [[and_os/lib/skills/memory/references/AB_PROTOCOL|AB_PROTOCOL.md]].
+**Cross-session handoff:** at wave pause or context-compaction boundaries, emit a handoff document per [[and_os/lib/skills/memory/references/HANDOFF_PROTOCOL|HANDOFF_PROTOCOL.md]] (bridge only — durable facts stay in learn / decision_log).
+
 ---
 
 ## 🛑 Proof of Reality Gate (Validation Invariant)
@@ -77,6 +91,7 @@ Before promoting any pattern into long-term memory:
 - [ ] Pattern registered via `sys_cli.py learn` with exact domain; note in `Nero/knowledge/engineers/`; index verified via `sys_cli.py find`
 - [ ] Manage pass (when due): no stale records left `VERIFIED`; pruned carry `prune_reason`; digest exported
 - [ ] (M4) ADR: alternatives + trade-offs captured; legacy decisions marked `SUPERSEDED`, never deleted
-- [ ] Telemetry logged automatically (`sys.learn`)
+- [ ] Telemetry logged automatically (`sys.learn`); task lines carry the `recall` field (R1)
+- [ ] Canary last run pass (quick_verify Phase 7 / `sys_cli memory canary`); A/B protocol scheduled quarterly
 
 [[and_os/lib/skills/CONTEXT|← To Root Context]]

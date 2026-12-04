@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 codemap_engine.py — Ultra-lightweight architectural code map generator (Codemaps Engine).
-AnD os v1.2.0 — Island 8 (Kernel & System Compiler).
+AnD os v1.7.0 — Island 8 (Kernel & System Compiler).
 
 Provides ~95% token economy when studying project structure:
 1. Scans the AST (Abstract Syntax Tree) of Python (.py) and Swift (.swift) sources.
@@ -21,7 +21,7 @@ import json
 import re
 from typing import Dict, Any, List
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 def parse_python_file(file_path: str) -> Dict[str, Any]:
     """Extracts classes and functions from a Python file without reading the implementation."""

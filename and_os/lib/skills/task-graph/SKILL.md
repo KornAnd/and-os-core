@@ -1,25 +1,26 @@
 ---
 name: task-graph
-description: "Use when querying the SQLite task index, managing priority blockers, computing dependency DAGs across all vault markdown TODOs, or publishing compiled task DAGs as vertical-slice tickets (local scratch issues or GitHub)."
-version: "1.3.0"
+description: "Use when planning complex multi-step or cross-domain tasks: decomposing into a dependency DAG (Rule №20), binding primary skills and deterministic scripts, computing critical paths, and publishing compiled task DAGs as vertical-slice tickets (local scratch issues or GitHub). Planning-only — the SQLite task-index surface is removed (POL-12, 02.12); choosing which skill a prompt maps to is skill-router"
+version: "2.0.0"
 lifecycle: ACTIVE
 ttl: STATIC
-reviewed: 2026-11-15
+reviewed: 2026-12-02
 domain: system
 island: 8
 context_tier: WORK
 facade_binding: "sys_cli"
 modality: DECLARATIVE_KNOWLEDGE
 allowed-tools: ["Read", "Write", "Bash", "Grep"]
-probe_cmd: "python3 and_os/bin/task_db_engine.py --help > /dev/null"
+probe_cmd: "python3 and_os/bin/graph_builder.py --help > /dev/null"
 ---
 ## Catalogs
-- [[Tasks/CONTEXT|Tasks — backlog and active sprints]]
 - [[and_os/lib/skills/ROUTING|ROUTING — skills and domain routing matrix]]
 - [[and_os/bin/graph_builder.py|graph_builder.py — DAG graph compilation engine]]
 - [[and_os/lib/skills/task-graph/references/TO_TICKETS|TO_TICKETS — vertical-slice tickets specification]]
 
 **Scope:** Universal planning and execution orchestrator for complex multi-step or cross-domain tasks (modes `WORK`, `STRATEGIC`, `SYSTEM`). Implements **Rule №20 (DAG Orchestration)**: non-trivial tasks are never executed blindly in sequence — they are deconstructed into a DAG where each node declares a primary skill, a deterministic script ("Think in Code", Rule №16), IO artifacts, a parallelism swimlane, and a Definition of Done gate.
+
+> **The W7-REMOVE (POL-12, 02.12) — the planning-only scope:** the SQLite task-index surface is REMOVED from this skill (the NO `task_db_engine.py --index/--query-pending`, the NO SQLite blocker queries, the NO priority-blocker management). The task tracker is the DISABLED (the `task_vault.db` the frozen dead archive, the user decision «не удалять данные»); the Rule №20 DAG orchestration the HOLDS unchanged (the waves the planner — the `dev_flow` the DAG the UNTOUCHED). The task state lives in the `Tasks/` notes (the manual, the Vault Guard) — the skill plans, it does not query the tracker.
 
 ## Node Contract (8 attributes per node)
 1. **ID & Title** — unique identifier (`step_1`, `step_2a`) + concise action.
@@ -48,7 +49,7 @@ probe_cmd: "python3 and_os/bin/task_db_engine.py --help > /dev/null"
 5. Execute node by node, validating every node against its explicit DoD.
 
 ## Archetypes & Output
-Andrey-specific archetype pipelines (animation production / narrative / system audit) and the full Russian output template: `references/dag_templates.md`. Output report (RU): Mermaid graph → ⚡ critical path (A → B → C + total duration) → stage table (Stage | Mode | Skill | Script | Input→Output | DoD) → canvas board path.
+the operator-specific archetype pipelines (animation production / narrative / system audit) and the full Russian output template: `references/dag_templates.md`. Output report (RU): Mermaid graph → ⚡ critical path (A → B → C + total duration) → stage table (Stage | Mode | Skill | Script | Input→Output | DoD) → canvas board path.
 
 ## Tickets & Subagent Execution (v1.3)
 Publishing a compiled DAG as executable tickets for parallel subagents: tracer-bullet vertical slices (narrow, demoable alone, one fresh context, pre-factoring), blocking edges as `blocked_by`/`blocks`, wide refactors as expand–contract batches, quiz gate before publish; local template `.scratch/<slug>/issues/NN-<slug>.md` in topological order or GitHub via `github-ops` — [[and_os/lib/skills/task-graph/references/TO_TICKETS|TO_TICKETS.md]]. Enforces file contention mutual exclusion across parallel subagents (`MUTUAL_EXCLUSION_REQUIRED`).
@@ -64,6 +65,7 @@ Publishing a compiled DAG as executable tickets for parallel subagents: tracer-b
 - Never assign non-existent tools, scripts, or skills; never force sequential execution when subtasks are independent.
 - A loop node lacking an explicit `max_iterations` bound is a Circuit Breaker violation.
 - Do not waste optimization effort on peripheral low-latency tasks instead of the critical path.
+- The W7-REMOVE (POL-12): never query the disabled task tracker (the `task_db_engine.py` the no-op stub, the `tasks_bridge.py pulse` the stale archive with the W7 banner) — the planning the DAG only, the task state the manual `Tasks/` notes.
 
 ## Vault Mutation Protocol (Rule #19 Invariant)
 When creating, updating, or patching markdown notes inside the vault:

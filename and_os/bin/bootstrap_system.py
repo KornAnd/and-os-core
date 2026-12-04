@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 bootstrap_system.py — Zero-Touch System Bootstrap & Platform Provisioning Engine.
-AnD os v1.2.0 (Rule №48: Zero-Cost Cross-Platform Unix Compatibility).
+AnD os v1.7.0 (Rule №48: Zero-Cost Cross-Platform Unix Compatibility).
 
 Automated script for deploying and migrating the operating system to a new computer (macOS / Linux / Windows).
 Checks:
@@ -164,7 +164,7 @@ def run_bootstrap(install_mode=False, json_mode=False) -> None:
     if json_mode:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
-        print("=== 🚀 AnD os v1.2.0 SYSTEM BOOTSTRAP & PORTABILITY CHECK ===")
+        print("=== 🚀 AnD os v1.7.0 SYSTEM BOOTSTRAP & PORTABILITY CHECK ===")
         print(f"💻 Platform: {plat['os']} {plat['release']} ({plat['arch']})")
         print(f"🐍 Python: {runtimes['python']['version']} ({'✅ >=3.11' if runtimes['python']['meets_minimum'] else '❌ >=3.11 required'})")
         print(f"🟢 Node.js: {runtimes['node']['version'] or '⚠️ Not found (recommended for Pulsar/Terminal)'}")

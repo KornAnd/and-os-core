@@ -1,6 +1,6 @@
 """
 link_scan.py — Deterministic vault-wide wikilink integrity scanner.
-AnD os v1.2.0 (R-2, 20.11: closes the dead-link gate-coverage gap found
+AnD os v1.7.0 (R-2, 20.11: closes the dead-link gate-coverage gap found
 by the Agent Journey Efficiency Audit — the Grid reported 10/10 while
 wikilinks in active docs pointed at moved/removed targets).
 
@@ -52,9 +52,16 @@ import time
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
+from and_os.lib.health_grid import read_only
+
 IGNORE_DIRS = {
     ".git", ".venv", "venv", ".trash", "Trash", ".archive", ".space",
     ".obsidian", ".makemd", ".smart-env", "node_modules", "__pycache__",
+    # 25.11 (GO the operator): machine-generated snapshot zones are point-in-time
+    # copies, never live navigation contracts (graph_probe precedent):
+    # vault_shadow = CoW copies of live files (dead-copy hallucination
+    # vector), dev_snapshots = compacted dev snapshots (Rule #72 zone).
+    "vault_shadow", "dev_snapshots",
 }
 
 # Files/dirs whose wikilinks are a point-in-time record, never a live
@@ -82,11 +89,39 @@ PLACEHOLDER_RE = re.compile(
 # contract. Broken links to them are reported, never blocking.
 TARGET_NONBLOCKING_PREFIXES = ("and_os/var/checkpoints/", "and_os/.venv/")
 
+# 25.11 (GO the operator): lifecycle-managed snapshot zones — retention-capped
+# and compacted on schedule. A wikilink INTO one of them from a live note
+# is a design error: the target is a point-in-time copy with an expiry, so
+# the link is guaranteed to die with the next compact (5 such dead links
+# measured on 25.11: Vault.md + cg_workspace/CONTEXT.md -> dev_snapshots).
+# Point at the live file instead; historical sources may quote (forward-only).
+COMPACT_ZONE_PREFIXES = (
+    "and_os/var/dev_snapshots/",
+    "and_os/var/vault_shadow/",
+    "and_os/.archive/",
+    ".trash/",
+)
+
 LINK_RE = re.compile(r"\[\[([^\]\[]+?)\]\]")
+
+# Machine-generated raw data dumps: wikilinks inside them are verbatim
+# quotes of chat/history content, not navigation contracts (25.11: the
+# full-history error-pool curation dump, and_os/var/session_error_digest.md).
+MACHINE_ARTIFACTS = {"and_os/var/session_error_digest.md"}
 
 # Bump whenever scan semantics change: the fingerprint carries it, so a
 # code change can never serve a stale cache written by the old logic.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 6
+
+
+def _is_compact_zone_target(target: str) -> bool:
+    """True when a link target points into a lifecycle-managed snapshot zone.
+
+    The leading "/" also matches the doubled auto-generated paths
+    ("and_os/opt/apps/X/and_os/var/dev_snapshots/...") found in 25.11.
+    """
+    t = "/" + target
+    return any(p in t for p in COMPACT_ZONE_PREFIXES)
 
 
 def is_historical(rel_path: str) -> bool:
@@ -126,6 +161,9 @@ def _read_cache(cache_path: str) -> Optional[Dict[str, Any]]:
 def _write_cache(cache_path: str, result: Dict[str, Any]) -> bool:
     """Atomically persists the cache (tmp + os.replace). Returns False on any
     FS error — the cache is an optimization, never a gate dependency."""
+    if read_only.is_read_only():
+        # Read-only audit (C-07, 23.11): never update the fingerprint cache.
+        return False
     try:
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         tmp = cache_path + ".tmp"
@@ -252,10 +290,13 @@ def scan_vault(vault_root: str, use_cache: bool = True,
     historical_broken = 0
     artifact_broken = 0
     asset_broken = 0
+    compact_zone_broken = 0
     files_scanned = 0
     links_scanned = 0
     for p in _iter_md_files(vault_root):
         rel = os.path.relpath(p, vault_root).replace(os.sep, "/")
+        if rel in MACHINE_ARTIFACTS:
+            continue
         files_scanned += 1
         try:
             with open(p, "r", encoding="utf-8", errors="ignore") as fh:
@@ -274,6 +315,13 @@ def scan_vault(vault_root: str, use_cache: bool = True,
             if not target:
                 continue
             if _resolves(target, fdir, all_paths, basename_index, vault_root):
+                # A RESOLVING link into a compact zone is still a latent
+                # dead link: the target compacts away on schedule. Historical
+                # sources may quote point-in-time paths (forward-only).
+                if (_is_compact_zone_target(target) and not is_historical(rel)):
+                    compact_zone_broken += 1
+                    broken.append({"file": rel, "link": raw, "target": target,
+                                   "kind": "compact_zone"})
                 continue
             if is_historical(rel) or target.startswith(TARGET_NONBLOCKING_PREFIXES):
                 historical_broken += 1
@@ -282,7 +330,12 @@ def scan_vault(vault_root: str, use_cache: bool = True,
             elif _is_asset(target):
                 asset_broken += 1
             else:
-                broken.append({"file": rel, "link": raw, "target": target})
+                if _is_compact_zone_target(target) and not is_historical(rel):
+                    compact_zone_broken += 1
+                    broken.append({"file": rel, "link": raw, "target": target,
+                                   "kind": "compact_zone"})
+                else:
+                    broken.append({"file": rel, "link": raw, "target": target})
 
     result = {
         "files_scanned": files_scanned,
@@ -291,6 +344,7 @@ def scan_vault(vault_root: str, use_cache: bool = True,
         "historical_broken": historical_broken,
         "artifact_broken": artifact_broken,
         "asset_broken": asset_broken,
+        "compact_zone_broken": compact_zone_broken,
         "cached": False,
         "elapsed_sec": round(time.time() - t0, 3),
         "fingerprint": fingerprint,

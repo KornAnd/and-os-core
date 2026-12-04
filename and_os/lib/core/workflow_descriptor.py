@@ -1,6 +1,6 @@
 """
 workflow_descriptor.py — Deterministic Skill Workflow Binding & Execution Engine
-AnD os v1.2.0 — Core Architecture Layer (Unix-Grade Microkernel Workflows)
+AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Microkernel Workflows)
 
 Defines:
   - StepDescriptor: Atomic step bound to an OperationRequest or deterministic handler
@@ -160,8 +160,19 @@ class WorkflowEngine:
                         caller=f"{caller}:compensation",
                         idempotency_key=f"{prefix}:comp:{c_step.step_id}",
                     )
-                    self.dispatcher.dispatch(comp_req, caller_capabilities=c_step.capabilities_required)
-                    step_records[c_step.step_id].status = StepStatus.ROLLED_BACK
+                    comp_res = self.dispatcher.dispatch(comp_req, caller_capabilities=c_step.capabilities_required)
+                    if comp_res.success:
+                        step_records[c_step.step_id].status = StepStatus.ROLLED_BACK
+                    else:
+                        # 26.11 core audit s6: a failed compensation was
+                        # discarded silently while the step was still
+                        # reported as cleanly ROLLED_BACK. Surface it.
+                        comp_msg = (comp_res.error.message
+                                    if comp_res.error else "unknown error")
+                        step_records[c_step.step_id].status = StepStatus.FAILED
+                        step_records[c_step.step_id].error = (
+                            f"Compensation '{c_step.compensation_op_id}' "
+                            f"failed: {comp_msg}")
 
         total_elapsed = round(time.monotonic() - start_time, 4)
 

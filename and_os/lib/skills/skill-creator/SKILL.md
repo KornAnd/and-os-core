@@ -1,9 +1,9 @@
 ---
 name: skill-creator
-description: "Use when creating, validating, linting, updating, dieting, or routing-evaluating skills in AnD os. Enforces SKILL_MODULE_ABI v2.1, 8-Island architectural binding, clean code standards (0 silent excepts, depth at most 4), skill bloat & drift control, A/B description evaluation (benchmark, 60/40 holdout, delta gate), and atomic synchronization across all system manifests."
+description: "Use when creating, validating, linting, updating, dieting, or routing-evaluating skills in AnD os. Enforces SKILL_MODULE_ABI v2.1, 9-Island architectural binding, clean code standards (0 silent excepts, depth at most 4), skill bloat & drift control, A/B description evaluation (benchmark, 60/40 holdout, delta gate), and atomic synchronization across all system manifests. (onboarding/selection of external skills is external-skills-gateway)"
 version: "1.2.0"
 lifecycle: ACTIVE
-ttl: VOLATILE
+ttl: STATIC
 reviewed: 2026-11-14
 domain: system
 island: 8
@@ -16,7 +16,7 @@ probe_cmd: "python3 and_os/lib/skills/skill-creator/scripts/validate_skill.py an
 
 # Skill Creator & Architectural Validator (Ring 0 Meta-Skill)
 
-A canonical meta-skill for creating and validating modular skills across the **AnD os v1.1.0** ecosystem.
+A canonical meta-skill for creating and validating modular skills across the **AnD os v1.4.0** ecosystem.
 
 ## 1. Architectural Intent & Scope
 - **Classification**: Ring 0 Core Meta-Skill.
@@ -49,7 +49,8 @@ Determine from user requirements or conversation context:
 2. **Modality**:
    - `EXECUTABLE_ENGINE`: requires executable Python logic in `scripts/`.
    - `DECLARATIVE_KNOWLEDGE`: requires structured markdown references in `references/`.
-3. **Island Binding (1..8)**: identify which Island owns this domain.
+   - `PROCEDURAL_AUTOMATION`: external toolchain protocol (no local scripts/references; facade-bound engine).
+3. **Island Binding (1..9)**: identify which Island owns this domain (topology SSoT: `and_os/etc/ISLANDS_ROUTER.md`).
 4. **Trigger Definition**: observable action beginning strictly with `Use when...`.
 
 ### Phase 2: Template Instantiation & Code Generation
@@ -63,6 +64,7 @@ Run structural, AST and bloat/drift validation:
 python3 and_os/lib/skills/skill-creator/scripts/validate_skill.py and_os/lib/skills/<skill-name>
 python3 and_os/lib/skills/skill-creator/scripts/check_code_hygiene.py and_os/lib/skills/<skill-name>
 python3 and_os/lib/skills/skill-creator/scripts/skill_diet.py --skill <skill-name>
+python3 and_os/lib/skills/skill-creator/scripts/compile_skill.py <skill-name>   # end-to-end synthesizer: validates inputs, generates dir + SKILL.md, AST-hygiene gate, mesh sync (25.11: was a shadow script — never documented)
 ```
 
 ### Phase 4: Atomic Mesh Synchronization (Zero Orphans)
@@ -92,8 +94,7 @@ python3 and_os/lib/skills/skill-creator/scripts/skill_diet.py --reset-baseline
 **What the audit reports:**
 - **Bill** — size per level: `SKILL.md` (primary context cost, loaded into the conversation on every invocation), `references/` (on demand), `scripts/` (on demand).
 - **Drift (hard fail, exit 1)** — referenced `and_os/...` paths that do not exist (extension-tolerant: `ROUTING` resolves to `ROUTING.md`) and `sys_cli.py <sub>` references that are not registered subcommands (fail-closed parse of `--help`).
-- **Bloat advisories (🟡, never fail)** — `SKILL.md` above 120 lines, description above 500 chars, duplicated code fences.
-- **Example paths (🟡, review class)** — absent files inside an existing directory (doc examples / expected outputs).
+- **Bloat advisories (🟡, never fail)** — `SKILL.md` above 120 lines, description above 500 chars, duplicated code fences. **Example paths (🟡, review class)** — absent files inside an existing directory (doc examples / expected outputs).
 - **Growth (Δbase)** — delta against the last diet baseline in `and_os/var/skill_diet_baseline.json` (Rule #50, state outside the skill folder). Run `--reset-baseline` after every diet pass.
 
 **Anti-bloat ladder (mandatory before adding ANYTHING to a skill):**
@@ -115,6 +116,5 @@ Per-skill `benchmark.json` (6–10 realistic prompts + decoys, `expected` == the
 ## 7. Vault Mutation Protocol (Rule #19 Invariant)
 When creating, updating, or patching markdown notes inside the vault:
 - DO NOT perform blind raw file overwrites via generic file tools.
-- STRICTLY utilize mcp-vault-guard tools (vault_patch, vault_set_frontmatter, vault_read) or microkernel facade:
-  python3 and_os/bin/sys_cli.py vault patch --file <path> --find <target> --replace <replacement>
+- STRICTLY utilize mcp-vault-guard tools (vault_patch, vault_set_frontmatter, vault_read) or the microkernel facade `python3 and_os/bin/sys_cli.py vault patch --file <path> --find <target> --replace <replacement>`.
 - Ensure zero syntax corruptions in wikilinks (pipe characters) and YAML frontmatter symmetry.

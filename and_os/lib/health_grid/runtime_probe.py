@@ -148,6 +148,36 @@ class RuntimeProbe:
                             result.errors.append(
                                 f"Supervisor state stale: {supervisor_state_age_hours}h > 24h "
                                 f"at {supervisor_state} (supervisor not running?)")
+                        # 02.12 full audit F-T: BACKOFF alert. A cron
+                        # service in BACKOFF (the 2-attempt breaker) is
+                        # a LEGITIMATE state, but it means a scheduled
+                        # guard (e.g. the daily quick_verify) is
+                        # silently NOT running — the previous grid
+                        # only measured the state file's freshness and
+                        # the BACKOFF was invisible. Advisory level:
+                        # the breaker is by design; the visibility is
+                        # the fix.
+                        try:
+                            with open(supervisor_state, "r",
+                                      encoding="utf-8") as stf:
+                                sup_state = json.load(stf)
+                        except (OSError, json.JSONDecodeError,
+                                ValueError) as serr:
+                            issues += 1
+                            result.errors.append(
+                                f"Supervisor state unreadable for the "
+                                f"BACKOFF scan: {serr}")
+                        else:
+                            backoff = [
+                                sid for sid, svc in
+                                (sup_state.get("services") or {}).items()
+                                if isinstance(svc, dict)
+                                and svc.get("status") == "BACKOFF"]
+                            if backoff:
+                                result.warnings.append(
+                                    "BACKOFF services (the scheduled "
+                                    f"guard is not running until the "
+                                    f"retry slot): {', '.join(sorted(backoff))}")
                     else:
                         issues += 1
                         result.errors.append(

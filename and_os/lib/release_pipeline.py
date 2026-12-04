@@ -15,6 +15,10 @@ release_pipeline.py — Canonical Release Pipeline (audit R3, F3; R3-VER-1..3).
      manual re-projection — R3-VER-1).
   5. Ledger: release_ledger.record_release() — SQLite + CHANGELOG.md +
      RELEASE_LEDGER.json + rules fast index (via sync_projections).
+  5.5. Document/config version projections (audit 28.11, F1): the
+     SYSTEM.md header marker, toolchain.lock.json (Rule #68), the
+     SECURITY export-template matrix. A failure aborts loudly, the
+     same as a broken integrity verify (no silent green release).
   6. Post-release integrity verify — a failure is reported loudly
      (ok=False, exit 1 upstream), never as a silent green release.
 
@@ -24,8 +28,10 @@ checkpoint_manager are composed as-is and are never modified here.
 
 import json
 import os
+import re
 import subprocess
 import sys
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -78,6 +84,122 @@ def _default_recorder(spec: Dict[str, Any]) -> None:
     )
 
 
+def _read_lines(path: str) -> List[str]:
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read().splitlines()
+
+
+def _write_lines_atomic(path: str, lines: List[str]) -> None:
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines))
+        handle.write("\n")
+    os.replace(tmp_path, path)
+
+
+def _atomic_write_json(path: str, data: Dict[str, Any]) -> None:
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2, ensure_ascii=False)
+        handle.write("\n")
+    os.replace(tmp_path, path)
+
+
+def sync_version_projections(vault_root: str, version: str) -> Tuple[bool, List[str]]:
+    """Step 5.5 — sync the document/config version projections (audit 28.11, F1).
+
+    The v1.6.0 bump flipped Ring 3 (manifest) to WARN because the
+    pipeline covered etc/system.json + root projection + ledger, but NOT
+    the three projection points the audited system promises:
+
+      1. SYSTEM.md header marker: "AnD os v<maj.min>" on the first
+         "# SYSTEM" line (the manifest_probe contract).
+      2. and_os/etc/toolchain.lock.json: the "system" field (Rule #68)
+         + updated_at.
+      3. and_os/etc/export_template/SECURITY.md: the supported-version
+         row "| <maj.min>.x | :white_check_mark: |" (newest first,
+         directly under the table separator; idempotent).
+
+    A missing or unparseable projection point is a LOUD failure
+    (ok=False + an explicit error) — a release never leaves a stale
+    public promise silently. This function never raises.
+    """
+    errors: List[str] = []
+    maj_min = ".".join(version.split(".")[:2])
+
+    # 1. SYSTEM.md header marker.
+    sys_md = os.path.join(vault_root, "SYSTEM.md")
+    if not os.path.exists(sys_md):
+        errors.append(f"SYSTEM.md not found — the version-marker projection "
+                      f"is impossible: {sys_md}")
+    else:
+        lines = _read_lines(sys_md)
+        header_idx = next(
+            (i for i, line in enumerate(lines) if line.startswith("# SYSTEM")),
+            None)
+        if header_idx is None:
+            errors.append("SYSTEM.md: no '# SYSTEM' header line — the "
+                          "version-marker projection is impossible")
+        elif not re.search(r"AnD os v\d+\.\d+(?:\.\d+)?", lines[header_idx]):
+            errors.append("SYSTEM.md header: no 'AnD os v<maj.min>' marker — "
+                          "refusing to fabricate one into an unknown header")
+        else:
+            new_header = re.sub(
+                r"AnD os v\d+\.\d+(?:\.\d+)?", f"AnD os v{maj_min}",
+                lines[header_idx], count=1)
+            if new_header != lines[header_idx]:
+                lines[header_idx] = new_header
+                _write_lines_atomic(sys_md, lines)
+
+    # 2. toolchain.lock.json (Rule #68).
+    lock_path = os.path.join(vault_root, "and_os", "etc", "toolchain.lock.json")
+    if not os.path.exists(lock_path):
+        errors.append(f"toolchain.lock.json not found — the Rule #68 "
+                      f"projection is impossible: {lock_path}")
+    else:
+        try:
+            with open(lock_path, "r", encoding="utf-8") as handle:
+                lock = json.load(handle)
+            lock["system"] = f"AnD os v{version}"
+            lock["updated_at"] = datetime.now().astimezone().isoformat(
+                timespec="seconds")
+            _atomic_write_json(lock_path, lock)
+        except (OSError, ValueError) as err:
+            errors.append(f"toolchain.lock.json: unparseable or unwritable "
+                          f"({err})")
+
+    # 3. SECURITY.md supported-versions matrix row.
+    sec_path = os.path.join(vault_root, "and_os", "etc", "export_template",
+                            "SECURITY.md")
+    if not os.path.exists(sec_path):
+        errors.append(f"export_template/SECURITY.md not found — the "
+                      f"supported-versions projection is impossible: {sec_path}")
+    else:
+        lines = _read_lines(sec_path)
+        sep_idx = next(
+            (i for i, line in enumerate(lines)
+             if line.strip().startswith("| ---")),
+            None)
+        if sep_idx is None:
+            errors.append("export_template/SECURITY.md: no version-table "
+                          "separator row — the matrix projection is impossible")
+        elif not any(re.match(rf"^\|\s*{re.escape(maj_min)}\.x\b", line)
+                     for line in lines):
+            # Match the existing first-column width (header " Version " = 9).
+            cell_width = 9
+            for line in lines:
+                m = re.match(r"^\|\s*Version\s*\|", line)
+                if m:
+                    cell_width = len(line.split("|")[1])
+                    break
+            token = f"{maj_min}.x"
+            row = f"| {token.ljust(cell_width - 1)} | :white_check_mark: |"
+            lines.insert(sep_idx + 1, row)
+            _write_lines_atomic(sec_path, lines)
+
+    return (len(errors) == 0, errors)
+
+
 def run_release_pipeline(
     vault_root: str,
     version: str,
@@ -91,13 +213,15 @@ def run_release_pipeline(
     gate_runner: Optional[Callable[[str], Tuple[bool, str]]] = None,
     projector: Optional[Callable[[], Dict[str, Any]]] = None,
     recorder: Optional[Callable[[Dict[str, Any]], Any]] = None,
+    version_projections: Optional[Callable[[str], Tuple[bool, List[str]]]] = None,
     verifier: Optional[Callable[[], Tuple[bool, List[str]]]] = None,
 ) -> Dict[str, Any]:
     """Executes the canonical release pipeline.
 
     Returns {"ok": bool, "errors": [...], "log": [...], "version": str}.
     The injectable seams (checkpoint_fn / gate_runner / projector / recorder /
-    verifier) exist for the test suite; defaults are the real building blocks.
+    version_projections / verifier) exist for the test suite; defaults are
+    the real building blocks.
     """
     log: List[str] = []
 
@@ -141,6 +265,19 @@ def run_release_pipeline(
     _record({"version": version, "summary": summary, "changes": changes,
              "release_type": release_type, "components": components})
     log.append("ledger: SQLite + CHANGELOG + RELEASE_LEDGER + fast index")
+
+    # 5.5. Document/config version projections (audit 28.11, F1): the
+    # SYSTEM.md marker, toolchain.lock (Rule #68), the SECURITY export
+    # matrix. A loud failure here aborts the release the same way a
+    # broken integrity verify does — never a silent green release.
+    _project_versions = version_projections or (
+        lambda v: sync_version_projections(vault_root, v))
+    proj_ok, proj_errors = _project_versions(version)
+    if not proj_ok:
+        log.append(f"projections: FAIL ({len(proj_errors)} error(s))")
+        return {"ok": False, "errors": list(proj_errors), "log": log,
+                "version": version}
+    log.append("projections: SYSTEM.md + toolchain.lock + SECURITY matrix synced")
 
     # 6. Post-release integrity verify — loud on failure.
     _verify = verifier or (lambda: manifest_projector.verify_projection())

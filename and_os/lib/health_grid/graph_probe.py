@@ -250,6 +250,39 @@ def _target_exists_on_disk(vault_root: str, source_dir: str,
     return any(os.path.isfile(p) for p in probes)
 
 
+def _mask_code_spans(content: str) -> str:
+    """Blank out code regions so their content is never linkified.
+
+    Obsidian does not create links inside inline code spans or fenced
+    code blocks; the probe must agree (c1, 26.11 finish-2 — before this,
+    backtick-quoted example links in skill docs/templates were counted
+    as broken). mcp_vault_guard masks the same regions. Each region's
+    interior is replaced with spaces (offsets/newlines preserved).
+    """
+    out = list(content)
+
+    def blank(span_start: int, span_end: int) -> None:
+        for i in range(span_start, span_end):
+            if out[i] != "\n":
+                out[i] = " "
+
+    # 1) Fenced code blocks: ``` ... ``` (and ~~~). Blank the interior,
+    #    keeping the fence lines themselves (they carry no brackets).
+    fence_re = re.compile(r"^(`{3,}|~{3,})[^\n]*\n(.*?)^\1[^\n]*$",
+                          re.MULTILINE | re.DOTALL)
+    for m in fence_re.finditer(content):
+        blank(m.start(2), m.end(2))
+
+    # 2) Inline code spans on the CURRENT (fence-masked) text, so a
+    #    backtick pair inside a fenced block (now spaces) cannot match.
+    masked_once = "".join(out)
+    inline_re = re.compile(r"(`+)([^`\n]+?)\1")
+    for m in inline_re.finditer(masked_once):
+        blank(m.start(2), m.end(2))
+
+    return "".join(out)
+
+
 def _scan_visible_graph(vault_root: str) -> Dict[str, Any]:
     """Build a fresh, read-only graph from visible Markdown files.
 
@@ -296,7 +329,10 @@ def _scan_visible_graph(vault_root: str) -> Dict[str, Any]:
                 unreadable.append(f"{rel_path}: {type(exc).__name__}")
                 continue
 
-            raw_targets = re.findall(r"\[\[([^\]\r\n]+)\]\]", content)
+            # c1 (26.11 finish-2): mask code regions first — Obsidian does
+            # not linkify `[[example]]` inside code spans/fences, and the
+            # probe must not count them either (mcp_vault_guard parity).
+            raw_targets = re.findall(r"\[\[([^\]\r\n]+)\]\]", _mask_code_spans(content))
             targets = [
                 unicodedata.normalize("NFC", target.split("|", 1)[0].split("#", 1)[0].strip()).removesuffix(".md")
                 for target in raw_targets

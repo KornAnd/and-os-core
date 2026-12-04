@@ -1,6 +1,6 @@
 """
 operation_contract.py — Immutable Operation Contracts & Schema Validation
-AnD os v1.2.0 — Core Architecture Layer (Unix-Grade Microkernel Contracts)
+AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Microkernel Contracts)
 
 Defines:
   - Capability (allowlisted permissions: fs.read, fs.write, state.read, state.write, ipc.emit, proc.exec)
@@ -92,8 +92,11 @@ def validate_schema(data: Any, schema: Dict[str, Any], path: str = "payload") ->
         if not isinstance(allowed, (list, tuple, set)):
             raise SchemaValidationError(f"Schema 'enum' at '{path}' must be a list/sequence.")
         if data not in allowed:
+            # 26.11 core audit s6: default=str — a non-serializable value
+            # must fail closed with SchemaValidationError, not escape as
+            # a raw TypeError from json.dumps.
             raise SchemaValidationError(
-                f"Value {json.dumps(data)} at '{path}' is not in allowed enum: {allowed}."
+                f"Value {json.dumps(data, default=str)} at '{path}' is not in allowed enum: {allowed}."
             )
 
     # 3. Object validation

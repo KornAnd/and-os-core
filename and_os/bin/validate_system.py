@@ -61,21 +61,34 @@ from and_os.lib.health_grid.manifest_probe import ManifestProbe
 from and_os.lib.health_grid.skill_probe import SkillProbe
 from and_os.lib.health_grid.runtime_probe import RuntimeProbe
 from and_os.lib.health_grid.clean_code_probe import CleanCodeProbe
+from and_os.lib.health_grid.arch_probe import ArchDepthProbe
 from and_os.lib.health_grid.dod_probe import DoDProbe
 from and_os.lib.health_grid.bin_smoke_probe import BinSmokeProbe
 from and_os.lib.health_grid.rules_probe import RulesProbe
 from and_os.lib.health_grid.link_probe import LinkProbe
+from and_os.lib.health_grid.task_verify_probe import TaskVerifyProbe
+from and_os.lib.health_grid.path_liveness_probe import PathLivenessProbe
+from and_os.lib.health_grid.adherence_probe import AdherenceProbe
+from and_os.lib.health_grid.session_quality_probe import SessionQualityProbe
 
 
 def run_full_grid_audit(
-    vault_root: str, fix: bool = False, verbose: bool = True, save_report: bool = False
+    vault_root: str, fix: bool = False, verbose: bool = True, save_report: bool = False,
+    read_only: bool = False,
 ) -> dict:
     t0 = time.time()
 
+    # Read-only mode (audit C-07, 23.11): set the process-scoped flag so every
+    # probe writer (DoD sec_audit state, LinkProbe fingerprint cache) skips its
+    # mutation for the duration of this run. Cleared before returning.
+    from and_os.lib.health_grid import read_only as _read_only
+    if read_only:
+        _read_only.set_read_only(True)
+
     # Mutation canary (22.11, external audit C-03): the full grid must not
-    # write outside the sanctioned volatile zones. Surfaced in the payload
-    # (report-only for now; escalates to counted after the first live
-    # run confirms no daemon noise — no silent gates, Gate Integrity).
+    # write outside the sanctioned volatile zones. Report-only in normal mode;
+    # BLOCKING in read-only mode (any mutation = hard failure) — so "read-only"
+    # is verified at the process level, not merely declared.
     from and_os.lib.health_grid import mutation_canary
     mutation_before = mutation_canary.snapshot(vault_root)
 
@@ -84,6 +97,7 @@ def run_full_grid_audit(
         ("graph", GraphProbe),
         ("contract", ContractProbe),
         ("clean_code", CleanCodeProbe),
+        ("arch", ArchDepthProbe),
         ("manifest", ManifestProbe),
         ("skill", SkillProbe),
         ("runtime", RuntimeProbe),
@@ -91,6 +105,10 @@ def run_full_grid_audit(
         ("bin_smoke", BinSmokeProbe),
         ("rules", RulesProbe),
         ("link", LinkProbe),
+        ("task_verify", TaskVerifyProbe),
+        ("adherence", AdherenceProbe),
+        ("session_quality", SessionQualityProbe),
+        ("path_liveness", PathLivenessProbe),
     ]
 
     results = {}
@@ -158,27 +176,69 @@ def run_full_grid_audit(
         "report_persistence": "not_requested"
     }
 
-    if save_report:
-        health_cache = os.path.join(vault_root, "and_os", "var", "system_health.json")
-        try:
-            os.makedirs(os.path.dirname(health_cache), exist_ok=True)
-            payload["report_persistence"] = "saved"
-            with open(health_cache, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-        except OSError as e:
-            payload["report_persistence"] = "failed"
-            payload["report_persistence_error"] = f"{type(e).__name__}: {e}"
+    if save_report and not read_only:
+        # 27.11 F-A7: the snapshot write is atomic (temp + os.replace) —
+        # the cache is reader-visible to the Health Composite.
+        _persist_report(vault_root, payload)
 
     # Canary verdict over the whole grid run (var/.trash/.venv excluded).
     mutation_report = mutation_canary.compare(
         mutation_before, mutation_canary.snapshot(vault_root))
-    payload["mutation_canary"] = {"clean": mutation_canary.is_clean(mutation_report), **mutation_report}
-    if not mutation_canary.is_clean(mutation_report):
-        print("[!] Mutation canary: unexpected vault writes during grid run: "
-              f"+{mutation_report['added']} -{mutation_report['removed']} ~{mutation_report['modified']}",
-              file=sys.stderr)
+    mutation_clean = mutation_canary.is_clean(mutation_report)
+    payload["mutation_canary"] = {"clean": mutation_clean, **mutation_report}
+    if not mutation_clean:
+        msg = ("[!] Mutation canary: unexpected vault writes during grid run: "
+               f"+{mutation_report['added']} -{mutation_report['removed']} "
+               f"~{mutation_report['modified']}")
+        if read_only:
+            # Read-only mode: a write is a contract violation -> hard failure.
+            print(msg + " (READ-ONLY mode: failing the audit)", file=sys.stderr)
+            payload["status"] = "FAIL"
+            probe_failures["mutation_canary"] = "vault mutated during a read-only audit"
+        else:
+            print(msg, file=sys.stderr)
 
+    _read_only.set_read_only(False)
     return payload
+
+
+def _save_report_enabled(read_only: bool, no_save_report: bool) -> bool:
+    """(F-A7, 27.11 core-link audit) Grid-cache persistence decision.
+
+    Persistence is the DEFAULT for non-read-only audits: the cache
+    (and_os/var/system_health.json) is what the Health Composite's grid
+    component (weight 0.25) scores on, and a stale PASS cache silently
+    over-states health (27.11: a 20 h-old PASS cache scored grid=1.0 while
+    the live grid was WARN). Read-only audits never write (C-07);
+    --no-save-report opts out of the default.
+    """
+    return (not read_only) and (not no_save_report)
+
+
+def _persist_report(vault_root: str, payload: dict) -> str:
+    """Atomically persist the grid snapshot (temp + os.replace, same
+    directory): the cache is reader-visible (Health Composite), so a torn
+    in-place write could hand the consumer a half-written file (S8
+    writer-atomicity contract). Same idiom as the supervisor state writer
+    (D-10, 25.11: fsync before the rename publishes; a failed run may leave
+    the deterministic .tmp behind — the next successful write overwrites it;
+    no best-effort cleanup, so no silent-except site). Returns 'saved' or
+    'failed'; the payload's report_persistence fields are set in-place."""
+    health_cache = os.path.join(vault_root, "and_os", "var", "system_health.json")
+    tmp_path = health_cache + ".tmp"
+    payload["report_persistence"] = "saved"
+    try:
+        os.makedirs(os.path.dirname(health_cache), exist_ok=True)
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, health_cache)
+    except OSError as e:
+        payload["report_persistence"] = "failed"
+        payload["report_persistence_error"] = f"{type(e).__name__}: {e}"
+        return "failed"
+    return "saved"
 
 
 def _force_exit_on_timeouts(report: dict) -> None:
@@ -194,11 +254,20 @@ def _force_exit_on_timeouts(report: dict) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AnD os v1.2.0 Health Grid System Auditor")
+    parser = argparse.ArgumentParser(description="AnD os v1.7.0 Health Grid System Auditor")
     parser.add_argument("--fix", action="store_true", help="Automatic elimination of the found defects")
     parser.add_argument("--compact", "-c", action="store_true", help="Token-efficient express summary (1 line)")
     parser.add_argument("--json", action="store_true", help="JSON format output")
-    parser.add_argument("--save-report", action="store_true", help="Explicitly save the snapshot to and_os/var/system_health.json")
+    parser.add_argument("--save-report", action="store_true",
+                        help="Explicitly save the snapshot to and_os/var/system_health.json "
+                             "(27.11 F-A7: now the default for non-read-only audits; "
+                             "kept for backward compatibility)")
+    parser.add_argument("--no-save-report", action="store_true",
+                        help="Skip the system_health.json snapshot (27.11 F-A7: opt-out "
+                             "of the default persistence)")
+    parser.add_argument("--read-only", action="store_true",
+                        help="Read-only audit (C-07, 23.11): no cache/history/baseline writes; "
+                             "any vault mutation fails the run (overrides --fix and --save-report)")
     args = parser.parse_args()
 
     verbose = not (args.compact or args.json)
@@ -208,12 +277,22 @@ def main() -> int:
             from and_os.lib.core.root_config import get_system_version
             ver_str = f"v{get_system_version()}"
         except Exception:
-            ver_str = "v1.2.0"
-        mode_str = "REPAIR (--fix)" if args.fix else "DIAGNOSTICS (Health Grid)"
+            ver_str = "v1.7.0"
+        if args.read_only:
+            mode_str = "READ-ONLY AUDIT (C-07)"
+        elif args.fix:
+            mode_str = "REPAIR (--fix)"
+        else:
+            mode_str = "DIAGNOSTICS (Health Grid)"
         print(f"\nLaunching the Health Grid validation of AnD os ({ver_str}): mode {mode_str}\n" + "=" * 65)
 
+    # Read-only takes precedence: it forbids the --fix repair path and the
+    # --save-report snapshot write (both are writers).
+    fix = args.fix and not args.read_only
+    save_report = _save_report_enabled(args.read_only, args.no_save_report)
     report = run_full_grid_audit(
-        VAULT_ROOT, fix=args.fix, verbose=verbose, save_report=args.save_report
+        VAULT_ROOT, fix=fix, verbose=verbose, save_report=save_report,
+        read_only=args.read_only,
     )
     all_passed = report["status"] == "PASS" and report["report_persistence"] != "failed"
 

@@ -3,6 +3,14 @@
 tasks_bridge.py — Analytical and Synchronization Gateway of the Production Pulse (Tasks & Production Pulse).
 Provides token-efficient (<50 tokens) retrieval of the operational task state,
 change tracking and the lifecycle management of the checkboxes.
+
+W7-REMOVE (POL-12, 02.12): the task tracker is DISABLED (the user GO
+02.12 "remove the Tasks tab entirely and disable the tracking
+service"). The pulse/check the PRESERVED as the READ-ONLY view of
+the FROZEN dead archive (the task_vault.db the UNTOUCHED, the user
+decision "do not delete the data") — the honest W7 BANNER is printed
+on every run (the stale data the DECLARED, the K7). The complete
+subcommand the NO-OP (the TasksRouter complete_task the stub).
 """
 
 import os
@@ -20,9 +28,17 @@ if str(LIB_DIR) not in sys.path:
 
 from tasks_router import TasksRouter
 
+# The W7-REMOVE (POL-12) honest banner (the K7 never-guess: the
+# stale archive the DECLARED on every run, the NO silent drift).
+W7_BANNER = ("W7-REMOVE (POL-12, 02.12): the task tracker is DISABLED - "
+             "the data is the FROZEN dead archive (the task_vault.db the "
+             "UNTOUCHED, the user decision 'do not delete the data'). "
+             "The pulse is the STALE snapshot, not the live state.")
+
 
 def main():
-    parser = argparse.ArgumentParser(description="Tasks & Production Pulse CLI for ANDREY OS")
+    print(f"⚠️  {W7_BANNER}")
+    parser = argparse.ArgumentParser(description="Tasks & Production Pulse CLI for AnD os (the W7-REMOVE: the tracker DISABLED)")
     subparsers = parser.add_subparsers(dest="command")
 
     # pulse

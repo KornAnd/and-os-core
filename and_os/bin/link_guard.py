@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 link_guard.py — Vault-wide wikilink integrity gate (CLI).
-AnD os v1.2.0 (R-2, 20.11). Named per the AGENTS.md Fast-Track contract
+AnD os v1.7.0 (R-2, 20.11). Named per the AGENTS.md Fast-Track contract
 ("sys_cli verify and link_guard.py"); core scanner is shared with the
 Health Grid LinkProbe (and_os/lib/health_grid/link_scan.py).
 
@@ -41,7 +41,7 @@ def main() -> int:
         print(json.dumps(scan, ensure_ascii=False, indent=2))
     else:
         print("=" * 60)
-        print(f"🔗 Link Guard — vault wikilink integrity (AnD os v1.2.0)")
+        print(f"🔗 Link Guard — vault wikilink integrity (AnD os v1.7.0)")
         print("=" * 60)
         print(f"  Files scanned : {scan['files_scanned']}")
         print(f"  Links scanned : {scan['links_scanned']}")

@@ -11,34 +11,8 @@ import subprocess
 import time
 from typing import Any
 from and_os.bin.cli_subsystems.base import (BaseSubsystem, run_script, auto_log_telemetry,
-                                            VAULT_ROOT, AI_SCRIPT_DIR)
-
-
-def _await_service_settle(state_path: str, svc_id: str, timeout: float,
-                          trigger_time_str: str):
-    """Closed-loop wait for a manual service run (13.11, no LLM in the middle).
-
-    Polls the supervisor state mesh (written every ~2s by the probe cycle)
-    until the service settles: a state STRICTLY NEWER than the trigger
-    moment (second-granularity, lexicographic = chronological for the
-    fixed format) shows the id with the pid released and an idle status.
-    Returns the final service info dict, or None on timeout.
-    """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with open(state_path, encoding="utf-8") as handle:
-                mesh = json.load(handle)
-        except (OSError, ValueError):
-            mesh = {}
-        mesh_ts = mesh.get("timestamp", "")
-        svc = (mesh.get("services") or {}).get(svc_id)
-        if svc is not None and mesh_ts > trigger_time_str:
-            idle = svc.get("status") in ("ON_DEMAND", "SCHEDULED", "DISABLED")
-            if idle and svc.get("pid") is None:
-                return svc
-        time.sleep(1.0)
-    return None
+                                            VAULT_ROOT, AI_SCRIPT_DIR,
+                                            _await_service_settle)
 
 
 class ServicesSubsystem(BaseSubsystem):
@@ -51,7 +25,7 @@ class ServicesSubsystem(BaseSubsystem):
 
         # daemon
         p_daemon = subparsers.add_parser("daemon", help="The control of the macOS background daemons and the Pulsar services (Rule #28)")
-        p_daemon.add_argument("action", choices=["status", "restart", "trigger"], help="The action over the daemons (trigger = a closed manual run of an on-demand service)")
+        p_daemon.add_argument("action", choices=["status", "restart", "start", "stop", "trigger"], help="The action over the daemons (start/stop = the on-demand residents, trigger = a closed manual run of an on-demand cron service)")
         p_daemon.add_argument("pos_target", nargs="?", default="", help="The service name (the positional argument)")
         p_daemon.add_argument("--target", type=str, default="", help="The service name (the flag)")
         p_daemon.add_argument("--timeout", type=float, default=600.0, help="The max wait for a trigger run to settle, in seconds (default 600)")
@@ -67,7 +41,7 @@ class ServicesSubsystem(BaseSubsystem):
 
         # health
         p_health = subparsers.add_parser("health", help="The unified cross synthesis of the health contour")
-        p_health.add_argument("--patient", choices=["andrey", "misha", "yulia", "pavel", "mom"], help="The patient ID")
+        p_health.add_argument("--patient", choices=["operator", "the patient", "yulia", "pavel", "mom"], help="The patient ID")
         p_health.add_argument("--summary", action="store_true", help="The compressed report over the patient")
         p_health.add_argument("--check", action="store_true", help="The integrity check of the base")
         p_health.add_argument("--json", action="store_true", help="The output in the JSON format")
@@ -92,7 +66,7 @@ class ServicesSubsystem(BaseSubsystem):
         p_vfs.add_argument("--status", action="store_true", help="The VFS status and the background daemon")
         p_vfs.add_argument("--pulsar", action="store_true", help="The matrix of the Pulsar Space services")
         p_vfs.add_argument("--find", type=str, help="The files search by the SQLite index")
-        p_vfs.add_argument("--island", type=str, help="The filter by the island (1-8)")
+        p_vfs.add_argument("--island", type=str, help="The filter by the island (1-9)")
         p_vfs.add_argument("--ext", type=str, help="The filter by the file extension")
         p_vfs.add_argument("--sync", action="store_true", help="The VFS index synchronization")
         p_vfs.add_argument("--start", action="store_true", help="The launch of the VFS background daemon")
@@ -177,7 +151,7 @@ class ServicesSubsystem(BaseSubsystem):
             if getattr(args, "check", False):
                 res = run_script("health_bridge.py", ["check"])
             elif getattr(args, "summary", False) or getattr(args, "patient", None):
-                pid = getattr(args, "patient", None) or "andrey"
+                pid = getattr(args, "patient", None) or "operator"
                 bridge_flags = ["summary", "--patient", pid]
                 if getattr(args, "json", False):
                     bridge_flags.append("--json")
@@ -258,135 +232,15 @@ class ServicesSubsystem(BaseSubsystem):
             return res.get("returncode", 0)
 
         elif cmd == "daemon":
-            target_name = getattr(args, "pos_target", "") or getattr(args, "target", "")
-            sock_candidates = [
-                os.path.expanduser("~/.and_os/var/run/supervisor.sock"),
-                os.path.join(VAULT_ROOT, "and_os/var/run/supervisor.sock")
-            ]
-            sup_sock = next((p for p in sock_candidates if os.path.exists(p)), None)
-            
-            if sup_sock:
-                try:
-                    s_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    s_sock.settimeout(5.0)
-                    s_sock.connect(sup_sock)
-                    # The supervisor IPC speaks the plain-text protocol
-                    # (and_supervisor._dispatch_ipc_command): STATUS | RESTART [id] | TRIGGER <id>
-                    if args.action == "trigger":
-                        if not target_name:
-                            s_sock.close()
-                            sys.stderr.write("[sys_services] Error: trigger requires the service id (e.g. proc_mesh)\n")
-                            return 2
-                        # Trigger moment BEFORE the wire send: the settle
-                        # state must be strictly newer than this instant.
-                        trigger_time_str = time.strftime("%Y-%m-%d %H:%M:%S")
-                        s_sock.sendall(f"TRIGGER {target_name}".encode("utf-8"))
-                        data = s_sock.recv(65536)
-                        resp = json.loads(data.decode("utf-8"))
-                        s_sock.close()
-                        if resp.get("result") == "NOT_FOUND":
-                            sys.stderr.write(f"[sys_services] Error: unknown service '{target_name}'\n")
-                            return 1
-                        print(f"=== \u25b6\ufe0f The manual run of the on-demand service {target_name} (the closed software contour) ===")
-                        state_path = os.path.join(os.path.expanduser("~/.and_os"), "var", "supervisor_state.json")
-                        svc = _await_service_settle(state_path, target_name,
-                                                    timeout=args.timeout,
-                                                    trigger_time_str=trigger_time_str)
-                        if svc is None:
-                            sys.stderr.write(f"[sys_services] Timeout: {target_name} did not settle within {args.timeout:.0f}s (the run may still finish, check the daemon grid)\n")
-                            return 1
-                        code = svc.get("last_exit_code")
-                        if code == 0:
-                            print(f"  \u2705 {target_name} finished: exit 0 (status {svc.get('status')})")
-                            auto_log_telemetry(f"Daemon supervisor trigger {target_name} (exit 0)", skill="sys.daemon")
-                            return 0
-                        sys.stderr.write(f"[sys_services] {target_name} finished with exit {code} (status {svc.get('status')}) — the run output is in ~/.and_os/logs/{target_name}.err.log\n")
-                        auto_log_telemetry(f"Daemon supervisor trigger {target_name} (exit {code})", skill="sys.daemon")
-                        return 1
-                    if args.action == "restart":
-                        wire_cmd = f"RESTART {target_name}".strip() if target_name else "RESTART"
-                    else:
-                        wire_cmd = "STATUS"
-                    s_sock.sendall(wire_cmd.encode("utf-8"))
-                    data = s_sock.recv(65536)
-                    resp = json.loads(data.decode("utf-8"))
-                    s_sock.close()
-                    if "error" in resp:
-                        sys.stderr.write(f"[sys_services] Supervisor IPC error: {resp['error']}\n")
-                        return 1
-                    if args.action == "restart":
-                        print(f"=== 🔄 The restart of the background daemon {target_name or 'all'} via the supervisor IPC ===")
-                        print(f"  [OK] {resp.get('result', 'OK')}")
-                    else:
-                        print(f"=== ⚙️ AnD os Master Supervisor Daemon Grid ===")
-                        sup_metrics = resp.get("supervisor") or {}
-                        if sup_metrics.get("uptime_sec"):
-                            print(f"  (supervisor: up {int(sup_metrics['uptime_sec'])}s, "
-                                  f"cpu {sup_metrics.get('cpu_pct', 0)}%, rss {sup_metrics.get('rss_mb', 0)}MB)")
-                        for s_info in resp.get("services", []):
-                            st = s_info.get("status", "?")
-                            st_icon = "🟢" if st in ("HEALTHY", "UP", "SCHEDULED", "ON_DEMAND", "RUNNING") else "🔴"
-                            bits = [f"PID {s_info.get('pid', '-')}", f"port {s_info.get('port') or '-'}",
-                                    f"fail {s_info.get('fail_count', 0)}"]
-                            if s_info.get("uptime_sec") is not None:
-                                bits.append(f"up {int(s_info['uptime_sec'])}s")
-                            if s_info.get("next_run"):
-                                bits.append(f"next {s_info['next_run']}")
-                            print(f"  • {st_icon} {s_info.get('id', '?')}: {st} ({', '.join(bits)})")
-                    auto_log_telemetry(f"Daemon supervisor {args.action}", skill="sys.daemon")
-                    return 0
-                except (OSError, ValueError) as err:
-                    sys.stderr.write(f"[sys_services] Notice: the supervisor socket was unavailable, the per-service fallback is used: {err}\n")
-
-            target_services = [
-                {"id": "ftrack_mars", "port": 8087, "name": "Ftrack Mars Gantt", "plist": "com.and_os.ftrack_gantt"},
-                {"id": "ftrack_kot", "port": 8092, "name": "Ftrack Kot Gantt", "plist": "com.and_os.kot_gantt"},
-                {"id": "vfs", "port": None, "name": "VFS Reactive Daemon", "plist": "com.and_os.vfs_daemon"},
-                {"id": "terminal", "port": 8099, "name": "AND_Terminal Web GUI", "plist": "com.and_os.terminal"}
-            ]
-
-            if args.action == "status":
-                print("=== ⚙️ The background services and the daemons of the macOS (AnD os LaunchAgents) ===")
-                for s in target_services:
-                    status_port = "⚪ N/A"
-                    if s["port"]:
-                        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                        sock.settimeout(0.2)
-                        res = sock.connect_ex(("127.0.0.1", s["port"]))
-                        sock.close()
-                        status_port = f"🟢 LISTEN (127.0.0.1:{s['port']})" if res == 0 else "🔴 DOWN"
-                    chk = subprocess.run(["launchctl", "list"], capture_output=True, text=True)
-                    in_launchctl = s["plist"] in chk.stdout
-                    status_agent = "🟢 LOADED" if in_launchctl else "⚪ NOT LOADED"
-                    print(f"  • {s['name']} [{s['plist']}]: Daemon {status_agent} | Port: {status_port}")
-
-            elif args.action == "restart":
-                print(f"=== 🔄 The restart of the background daemon {target_name or 'all'} ===")
-                targets = [s for s in target_services if not target_name or target_name in s["id"] or target_name in s["plist"]]
-                if not targets:
-                    print(f"  [!] The service was not found by the filter '{target_name}'", file=sys.stderr)
-                    return 1
-                for s in targets:
-                    plist_path = os.path.expanduser(f"~/Library/LaunchAgents/{s['plist']}.plist")
-                    if os.path.exists(plist_path):
-                        subprocess.run(["launchctl", "unload", plist_path], capture_output=True)
-                        res = subprocess.run(["launchctl", "load", plist_path], capture_output=True)
-                        if res.returncode == 0:
-                            print(f"  [OK] The daemon {s['name']} was successfully restarted via the launchctl.")
-                        else:
-                            print(f"  [!] The restart error of {s['name']}: {res.stderr.strip()}", file=sys.stderr)
-                    else:
-                        print(f"  [!] The Plist file was not found: {plist_path}", file=sys.stderr)
-            auto_log_telemetry(f"Daemon {args.action}", skill="sys.daemon")
-            return 0
-
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_daemon  # S-12-audit (26.11, core audit s3): the single canonical daemon handler
+            return cmd_daemon(args)
         elif cmd == "islands":
-            from and_os.bin.sys_cli import cmd_islands
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_islands  # S-12 (26.11): handlers on the subsystem side
             cmd_islands(args)
             return 0
 
         elif cmd == "skills":
-            from and_os.bin.sys_cli import cmd_skills
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_skills  # S-12 (26.11): handlers on the subsystem side
             cmd_skills(args)
             return 0
 
@@ -399,32 +253,30 @@ class ServicesSubsystem(BaseSubsystem):
             return res.returncode
 
         elif cmd == "skill":
-            from and_os.bin.sys_cli import cmd_skill
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_skill  # S-12 (26.11): handlers on the subsystem side
             cmd_skill(args)
             return 0
 
         elif cmd == "event":
-            from and_os.bin.sys_cli import cmd_event
-            cmd_event(args)
-            return 0
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_event  # S-12 (26.11): handlers on the subsystem side
+            return cmd_event(args)
 
         elif cmd == "project":
-            from and_os.bin.sys_cli import cmd_project
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_project  # S-12 (26.11): handlers on the subsystem side
             cmd_project(args)
             return 0
 
         elif cmd == "app":
-            from and_os.bin.sys_cli import cmd_app
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_app  # S-12 (26.11): handlers on the subsystem side
             cmd_app(args)
             return 0
 
         elif cmd == "backup":
-            from and_os.bin.sys_cli import cmd_backup
-            cmd_backup(args)
-            return 0
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_backup  # S-12 (26.11): handlers on the subsystem side
+            return cmd_backup(args)
 
         elif cmd == "toolchain":
-            from and_os.bin.sys_cli import cmd_toolchain
+            from and_os.bin.cli_subsystems.cmd_hub import cmd_toolchain  # S-12 (26.11): handlers on the subsystem side
             cmd_toolchain(args)
             return 0
 

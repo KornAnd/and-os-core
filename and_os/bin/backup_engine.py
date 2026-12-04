@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-backup_engine.py — Enterprise Backup Engine for AnD os v1.2.0.
+backup_engine.py — Enterprise Backup Engine for AnD os v1.7.0.
 Features:
   - 100% Full Obsidian Vault backup (All knowledge domains, configs, core).
   - Cross-Platform & Cloud-Ready universal ZIP format (Deflated level 6, Bit 11 UTF-8).
@@ -17,6 +17,7 @@ Features:
 import os
 import re
 import sys
+import argparse
 sys.dont_write_bytecode = True  # Rule #71: no bytecode leaks from entrypoints.
 import time
 import glob
@@ -32,7 +33,7 @@ from pathlib import Path
 # Paths
 ENGINE_DIR = Path(__file__).resolve().parent
 _default_vault = Path(os.path.expanduser("~/Documents/Obsidian Vault"))
-_env_vault = os.getenv("AND_VAULT_ROOT")
+_env_vault = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT")
 if _env_vault and Path(_env_vault).exists():
     VAULT_ROOT = Path(_env_vault).resolve()
 elif _default_vault.exists():
@@ -44,9 +45,9 @@ TARGET_BACKUP_DIR = Path("~/ExternalDrive/WORK/Backups/Obsidian_Vault")
 LOG_FILE = VAULT_ROOT / "and_os" / "var" / "log" / "backup.jsonl"
 STATE_FILE = VAULT_ROOT / "and_os" / "var" / "backup_state.json"
 LOCK_FILE = Path("/tmp/and_os_backup.lock")
-MAX_STORAGE_BYTES = 5 * 1024 * 1024 * 1024  # 5.0 GB Hard Quota (audit R4, P6, R4-BACKUP-1: Andrey's decision 12.11)
+MAX_STORAGE_BYTES = 5 * 1024 * 1024 * 1024  # 5.0 GB Hard Quota (audit R4, P6, R4-BACKUP-1: the operator's decision 12.11)
 MAX_BACKUP_LOG_LINES = 500  # 17.11 (Rule #72, data-growth bounding): backup.jsonl is append-only; keep the newest N lines (~1-3 months of daily runs)
-# 17.11 (Rule #72, Andrey decision): rotate, do not burn - the oldest lines
+# 17.11 (Rule #72, the operator decision): rotate, do not burn - the oldest lines
 # are replaced by the monthly archive backup_YYYYMM.jsonl (preserved), and
 # archives older than BACKUP_LOG_RETAIN_MONTHS are relocated to the system
 # home (outside the Vault and the 5GB backup quota).
@@ -120,7 +121,14 @@ EXCLUDE_DIRS = {
     "__pycache__",
     ".smart-env",
     ".pytest_cache",
-    ".mypy_cache"
+    ".mypy_cache",
+    # 23.11 R14 (the operator GO, audit F-A5 backup diet): heavy transient
+    # directories the archive never needs (zip 864MB -> ~400MB, 5GB quota
+    # history 6 -> ~12 days). Safe globally: these names are never
+    # legitimate vault content.
+    ".venv",
+    "node_modules",
+    ".makemd",
 }
 
 
@@ -170,10 +178,15 @@ def preflight_check() -> tuple[bool, str]:
 def should_exclude(rel_path: Path) -> bool:
     """Filter out transient caches while preserving all content."""
     parts = rel_path.parts
-    for p in parts:
+    for i, p in enumerate(parts):
         if p in EXCLUDE_DIRS:
             return True
         if p == ".DS_Store" or p.endswith(".pyc"):
+            return True
+        # 23.11 R14 (backup diet): opencode tool binaries (<.opencode>/bin,
+        # 215MB) are excluded, but .opencode itself (rules.md SSoT, skills,
+        # config) is content and stays in the archive.
+        if p == ".opencode" and i + 1 < len(parts) and parts[i + 1] == "bin":
             return True
     if len(parts) >= 2 and parts[0] == ".obsidian" and parts[1].startswith("workspace"):
         return True
@@ -418,7 +431,13 @@ def get_backup_health() -> dict:
         }
 
 if __name__ == "__main__":
-    if "--status" in sys.argv:
+    parser = argparse.ArgumentParser(
+        description="Atomic vault backup engine (universal ZIP format, 5GB quota)."
+    )
+    parser.add_argument("--status", action="store_true",
+                        help="Print the backup health JSON and exit without running a backup")
+    args = parser.parse_args()
+    if args.status:
         health = get_backup_health()
         print(json.dumps(health, indent=2, ensure_ascii=False))
     else:

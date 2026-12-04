@@ -18,7 +18,7 @@ def trim_text(text: str, head: int = 15, tail: int = 20) -> str:
     tail_lines = lines[-tail:]
     omitted = len(lines) - (head + tail)
     
-    result = head_lines + [f"\n--- ✂️ [ANDREY OS SYSTEM: {omitted} log lines truncated for token economy (Rule #24)] ✂️ ---\n"] + tail_lines
+    result = head_lines + [f"\n--- ✂️ [AnD os SYSTEM: {omitted} log lines truncated for token economy (Rule #24)] ✂️ ---\n"] + tail_lines
     return "\n".join(result)
 
 def main():
@@ -41,6 +41,11 @@ def main():
 
     cmd_str = " ".join(args.cmd)
     try:
+        # S3 shell=True — documented rationale (03.12 W-FIX3 F-SEC-2):
+        # this is a local CLI that runs the OWNER's own explicit command
+        # string (pipes/globs/shell constructs are the point of the tool);
+        # the input is the local user's argv, there is no remote/agent
+        # input path; a list form would break the pipeline semantics.
         res = subprocess.run(cmd_str, shell=True, capture_output=True, text=True)  # nosec: CLI pipeline execution tool
         trimmed_out = trim_text(res.stdout, head=args.head, tail=args.tail)
         trimmed_err = trim_text(res.stderr, head=args.head, tail=args.tail)

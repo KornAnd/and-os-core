@@ -1,6 +1,6 @@
 """
 link_probe.py — Ring 1: Link Integrity (vault-wide wikilink dead-link gate).
-AnD os v1.2.0 (R-2, 20.11).
+AnD os v1.7.0 (R-2, 20.11).
 
 Closes the coverage gap measured by the Agent Journey Efficiency Audit
 (20.11): the Grid passed 10/10 while 20 wikilinks in active docs pointed
@@ -40,9 +40,17 @@ class LinkProbe:
 
         broken = scan.get("broken", [])
         for entry in broken[:20]:
-            result.errors.append(
-                f"Dead wikilink in {entry['file']}: [[{entry['link']}]] "
-                f"(target '{entry['target']}' not found in vault)")
+            if entry.get("kind") == "compact_zone":
+                result.errors.append(
+                    f"Link to compact zone in {entry['file']}: "
+                    f"[[{entry['link']}]] — target is lifecycle-managed "
+                    f"(retention-capped, compacted on schedule); the link is "
+                    f"guaranteed to die with the next compact (25.11 gate). "
+                    f"Point at the live file instead")
+            else:
+                result.errors.append(
+                    f"Dead wikilink in {entry['file']}: [[{entry['link']}]] "
+                    f"(target '{entry['target']}' not found in vault)")
         if len(broken) > 20:
             result.errors.append(f"... and {len(broken) - 20} more dead links")
         if broken:
@@ -51,6 +59,13 @@ class LinkProbe:
         hist = scan.get("historical_broken", 0)
         artifacts = scan.get("artifact_broken", 0)
         assets = scan.get("asset_broken", 0)
+        compact_zones = scan.get("compact_zone_broken", 0)
+        if compact_zones:
+            result.warnings.append(
+                f"{compact_zones} link(s) into compact zones "
+                f"(dev_snapshots/vault_shadow/.archive/.trash) — "
+                f"lifecycle-managed targets, guaranteed to die with the "
+                f"next compact (25.11 gate)")
         if hist:
             result.warnings.append(
                 f"{hist} broken link(s) in historical records (Nero/reports/, "
@@ -68,6 +83,7 @@ class LinkProbe:
             "broken_historical": hist,
             "broken_artifact": artifacts,
             "broken_asset": assets,
+            "broken_compact_zone": compact_zones,
             "cached": scan.get("cached", False),
             "elapsed_sec": scan.get("elapsed_sec", 0),
         }
@@ -76,7 +92,8 @@ class LinkProbe:
         if verbose and result.details:
             print(f"  • Link Integrity: {result.details['links_scanned']} links in "
                   f"{result.details['files_scanned']} files, "
-                  f"{len(broken)} dead (live) / {hist} (historical), "
+                  f"{len(broken)} dead (live, {compact_zones} compact-zone) / "
+                  f"{hist} (historical), "
                   f"{'cached' if result.details['cached'] else 'full scan'} "
                   f"({result.details['elapsed_sec']}s)")
         return result

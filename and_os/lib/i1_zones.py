@@ -32,6 +32,14 @@ DEFAULT_I1_ZONES = (
 DEFAULT_I1_EXEMPT_FILES = (
     "and_os/opt/apps/cg_workspace/tests/test_usd_animatic_pipeline.py",
 )
+# Kernel files that live OUTSIDE the directory zones (23.11 post-repair audit,
+# the operator decision): AGENTS.md declares and_os/bin/sys_cli.py kernel-immutable,
+# but it sits in and_os/bin/ — a zone prefix cannot cover it without gating
+# the whole bin/ directory. Exact-path protection; state at 1.5.0 is ratified
+# (RELEASE_LEDGER.json, S7 phase 11).
+DEFAULT_I1_PROTECTED_FILES = (
+    "and_os/bin/sys_cli.py",
+)
 
 
 def load_i1_zones(vault_root, strict=False):
@@ -67,3 +75,32 @@ def load_i1_zones(vault_root, strict=False):
         sys.stderr.write(
             "[i1_zones] SSoT unreadable (%s); using built-in defaults\n" % err)
         return DEFAULT_I1_ZONES, DEFAULT_I1_EXEMPT_FILES, "default:invalid:%s" % err
+
+
+def load_i1_protected_files(vault_root, strict=False):
+    """Load the I-1 protected-file list (exact vault-relative paths).
+
+    Protected files are kernel files outside the directory zones (see
+    DEFAULT_I1_PROTECTED_FILES). Consumers apply the same in-kernel skip
+    to them as to zone files (banner scans). A valid SSoT without the
+    key falls back to the built-in defaults; an explicit (even empty)
+    list is honored. Degrades like load_i1_zones; strict raises.
+    """
+    path = os.path.join(vault_root, SSoT_REL)
+    if not os.path.exists(path):
+        if strict:
+            raise RuntimeError("I-1 zones SSoT missing: " + path)
+        return DEFAULT_I1_PROTECTED_FILES
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        raw = data.get("protected_files")
+        if raw is None:
+            return DEFAULT_I1_PROTECTED_FILES
+        return tuple(str(f) for f in raw)
+    except (OSError, ValueError, TypeError) as err:
+        if strict:
+            raise RuntimeError("I-1 zones SSoT invalid: %s" % err)
+        sys.stderr.write(
+            "[i1_zones] SSoT unreadable (%s); using built-in defaults\n" % err)
+        return DEFAULT_I1_PROTECTED_FILES

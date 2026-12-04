@@ -1,10 +1,49 @@
 # AnD os System Changelog & Version History
 
-> Single Source of Truth: `and_os/etc/RELEASE_LEDGER.json` (15 entries, versioned) | This file: public storefront projection.
+> Single Source of Truth: `and_os/etc/RELEASE_LEDGER.json` (19 entries, versioned) | This file: public storefront projection.
 
-**Current Production Version:** `v1.3.0` (2026-11-22)
+**Current Production Version:** `v1.7.0` (2026-12-04)
 
 ---
+
+## v1.7.0 — 2026-12-04 (MINOR)
+**Summary:** Governance and routing SSoT wave: Rule #80 Cron Deploy Window Gate published (87-rule catalog, single SSoT), the canonical Rule 0.5 Trigger Table in ROUTING.md with machine drift gates, and the SOS Ring 3.5 modality value-check (SKILL_BINDINGS vs SKILL.md frontmatter) as a hard error
+*Components:* `rules,skills,routing,projections`
+
+### Key Changes:
+- Rule #80 Cron Deploy Window Gate: cron/launchd deployments outside the sanctioned window are refused; the 87-rule catalog is consolidated into the single SSoT (`rules_fast_index.json`)
+- Routing: the canonical Rule 0.5 trigger table (which skill owns which intent) is published in ROUTING.md with machine drift gates (`test_routing_triggers_1911.py`)
+- SOS Ring 3.5: a skill binding's modality must match the SKILL.md frontmatter (hard error) — the silent binding/frontmatter drift class is closed
+- Skills mesh 53: agent-browser 1.0.0 onboarding + public skill-set resync (health-hub 2.1.0 config-driven published to and-os-skills, zero-leak by construction)
+
+## v1.6.0 — 2026-11-28 (MINOR)
+**Summary:** The Obsidian plugin development contour lands (obsidian-plugin-core governance + the plugin-builder skill) and the supervisor facade architecture (2063 → 754-line facade + 4 submodules, resident cutover verified, 2020 app-zone tests green)
+*Components:* `core,supervisor,obsidian-plugin-core,skills`
+
+### Key Changes:
+- Supervisor: `and_supervisor.py` 2063 → 754-line thin facade + 4 submodules (paths/logging/spec/service); the resident cutover is verified by launchd forensics with no recurrence
+- New development contour: obsidian-plugin-core (charter CORE.md, rule sets K1–K16 / P0–P6 + C1–C8, CHECK-ZUI-1 ZUI gate, promotion pipeline, module registry) + the obsidian-plugin-builder skill (scaffold/deploy/offline 3-tier ladder/canary)
+- CLI discipline core 0.2.0 (ADR-005): thin client, no cold launch, bounded calls — the boot-storm class (1012 Electron boots in 2 days) closed at 0
+
+## v1.5.0 — 2026-11-26 (MINOR)
+**Summary:** Deep-audit repair wave closeout: the D-11 deadman watchdog DEPLOYED (independent liveness probe + cooldown-gated respawn), supervisor P1 hardening (kill drill 15/15 HEALTHY, 0 double-spawns), sys_cli strict-args discipline (S-01..S-16), data channels 68 → 75
+*Components:* `core,bin,lib,etc,tests`
+
+### Key Changes:
+- Deadman watchdog: `and_os/bin/deadman_check.py` + launchd job (StartInterval 300) — socket STATUS ping + state-file freshness probe + cooldown-gated respawn; dry-run is side-effect-free; Rule #72 channel registered
+- Supervisor P1 hardening: liveness pidfile, fail-soft config, backoff episode-reset, one-shot run timeout; kill drill 15/15 HEALTHY, exactly 1 process per resident service
+- sys_cli discipline S-01..S-16: strict args parsing, phantom flags removed, bounded fallback (exit 2), stale state handoff to the supervisor
+- Data channels 68 → 75 (7 new Rule #72 registrations), var_compact +3 zones, 53 new tests (6 files)
+
+## v1.4.0 — 2026-11-23 (MINOR)
+**Summary:** Deep-audit closeout: memory_dream hardening (atomic db writes, O_EXCL lock, lock-free dry-run), Rule #75 2-attempt loop breaker as a machine gate + T0 promotion, quick_verify phase 11, SYSTEM_MAP SSoT repair (82/82)
+*Components:* `core`
+
+### Key Changes:
+- memory_dream hardening: atomic `_write_db` (tmp + fsync + revalidate + os.replace), O_EXCL lock with inode winner verification, lock-free dry-run, audit rotation at cap; 9 new tests
+- Rule #75 (2-attempt loop breaker) enforced as a machine gate: the dev-flow step-verify refuses a 3rd retry without a new hypothesis (exit 43) + advisory loop detection
+- S1: fail-closed smoke allowlist (86 scripts) + read-only Health Grid with a mutation canary
+- quick_verify phase 11 (document line-index) + SYSTEM_MAP SSoT repair (82/82 entries resolved)
 
 ## v1.3.0 — 2026-11-22 (MINOR)
 **Summary:** Deep audit closeout and gate-integrity kernel fix: `sys_cli hooks` now detects always-allow edit-star permission-table bypasses (the 17.11/22.11 false-green class eliminated), gate-incident rows removed in 2 cycles, dead-host MCP disabled, pyc and wikilink-gate incidents closed, security baseline re-frozen (194, CLEAN)
@@ -51,7 +90,7 @@
 
 ### Key Changes:
 - Engineered monolithic and_os.lib.vault package (hygiene.py, graph.py, context.py, engine.py) with 100% English code/docstrings conforming to Rule #3
-- Created atomic vault_move operation with WebDAV pre-flight naming validation, physical relocation, cascade [[wikilink]] refactoring across all notes, and dual-context synchronization
+- Created atomic vault_move operation with WebDAV pre-flight naming validation, physical relocation, cascade wikilink refactoring across all notes, and dual-context synchronization
 - Added vault_move to MCP vault-guard (vault_move.json) and CLI facade (sys_cli vault move)
 - Embedded sub-0.005ms WebDAV hygiene hook into vfs_sentinel daemon (FSEvents flush_pending) with sys_bus alert emitter and 0.0% CPU footprint
 - Integrated WebDAV naming hygiene validation into sys_cli verify (Phase 3: Clean Code & Vault Guard) maintaining sub-0.2s pre-flight velocity

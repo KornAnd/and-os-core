@@ -1,6 +1,6 @@
 """
 test_core_dispatch.py — Comprehensive Unit Tests for C5 Core Dispatcher & Registry
-AnD os v1.2.0 — Core Architecture Verification
+AnD os v1.7.0 — Core Architecture Verification
 """
 
 import unittest

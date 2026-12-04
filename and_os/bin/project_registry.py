@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-project_registry.py — Unified Registry of External Software Systems and Web Services, ANDREY OS (v1.1.0).
+project_registry.py — Unified Registry of External Software Systems and Web Services, AnD os (v1.1.0).
 Catalogs all autonomous external services and web applications (React, Vite, Python, Streamlit),
 their launch ports, commands, stacks and data schemas in SQLite (task_vault.db).
 """

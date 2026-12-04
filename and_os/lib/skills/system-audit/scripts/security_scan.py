@@ -8,6 +8,12 @@ finds the *deterministically detectable* classes in local code and
 config with evidence; judgment-based risks (business logic, auth
 design) belong to the STRIDE/OWASP stage.
 
+Self-exclusion (03.12 W-FIX3, F-SEC-2): this script's own file is
+skipped by main() - its pattern definitions carry the vulnerability
+literals as pattern data, and flagging them is self-hit noise (12
+measured 03.12), not a finding. Fixture/canary rows inside OTHER files
+are still detected and tagged via the canary marker (annotate_self_canaries).
+
 Scan classes:
   S1 Secrets in source/config:   token/key patterns, private key
                                  blocks, credential literals.
@@ -629,7 +635,16 @@ def main(argv: list) -> int:
     args = parser.parse_args(argv)
 
     findings = []
+    # 03.12 W-FIX3 (F-SEC-2): the scanner's own pattern corpus is not a
+    # scan target. Its definitions carry the vulnerability literals as
+    # pattern data (the injection/deserialization/transport/debug
+    # needles as regex constants), which the scanner would otherwise
+    # flag as actionable self-hits (12 measured 03.12) - noise that
+    # buries real findings.
+    self_path = os.path.abspath(__file__)
     for path in iter_files(args.roots):
+        if os.path.abspath(path) == self_path:
+            continue
         scan_file(path, findings)
     for path in iter_agent_docs(args.roots):
         scan_agent_layer(path, read_lines(path), findings)

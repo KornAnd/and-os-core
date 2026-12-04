@@ -33,12 +33,15 @@ class DevSubsystem(BaseSubsystem):
         p_rel_bump.add_argument("--components", default="core", help="The affected components of the system")
         p_rel_bump.add_argument("--gate", action="store_true", help="Run the quality gate (quick_verify + audit) — enabled by default for MAJOR/MINOR, use for PATCH on demand")
         p_rel_bump.add_argument("--no-checkpoint", action="store_true", help="Skip the pre-release CoW checkpoint (NOT recommended)")
+        p_rel_bump.add_argument("--no-checkpoint-reason", default="",
+            help="Mandatory documented reason when using --no-checkpoint (A2-4 guard: v1.5.0 shipped without its CoW anchor)")
         p_rel_list = p_rel_sub.add_parser("list", help="Show the history of the releases from the SQLite")
         p_rel_list.add_argument("-n", "--limit", type=int, default=10, help="The count of the printed releases")
         p_rel_list.add_argument("--json", action="store_true", help="The output in the JSON format")
         p_rel_show = p_rel_sub.add_parser("show", help="Show the details of the specific version")
         p_rel_show.add_argument("version", nargs="?", default="", help="The version for the viewing")
-        p_rel_sub.add_parser("sync", help="Synchronize the RELEASE_LEDGER.json and the CHANGELOG.md from the SQLite")
+        p_rel_sync = p_rel_sub.add_parser("sync", help="Synchronize the RELEASE_LEDGER.json and the CHANGELOG.md from the SQLite")
+        p_rel_sync.add_argument("--check", action="store_true", help="Read-only parity check (T1): report drift between the SQLite ledger HEAD and the version SSoT/projections without writing anything")
 
         # checkpoint
         p_cp = subparsers.add_parser("checkpoint", help="The control of the checkpoints and the instant CoW snapshots of the working area")
@@ -137,8 +140,21 @@ class DevSubsystem(BaseSubsystem):
                 return 1
 
         elif cmd == "release":
-            from and_os.lib.core.release_ledger import record_release, list_releases, get_latest_release, sync_projections
+            from and_os.lib.core.release_ledger import record_release, list_releases, get_latest_release, sync_projections, verify_release_parity
             if args.subaction == "bump":
+                # 26.11 core finish (f2, A2-4 guard): skipping the pre-release
+                # CoW checkpoint must be a deliberate, documented act. v1.5.0
+                # shipped without its anchor (no-checkpoint with no reason) —
+                # fail closed unless a reason is provided.
+                if args.no_checkpoint and not args.no_checkpoint_reason:
+                    print(
+                        "🛑 --no-checkpoint requires --no-checkpoint-reason.\n"
+                        "   The pre-release CoW checkpoint is the only rollback "
+                        "anchor for the version transition.\n"
+                        "   Provide a documented reason (A2-4 guard), or drop "
+                        "--no-checkpoint to keep the checkpoint.",
+                        file=sys.stderr)
+                    return 1
                 # Canonical release pipeline (audit R3, F3; R3-VER-1..3):
                 # gate(opt) -> CoW checkpoint -> canonical write -> root
                 # projection -> ledger -> post-release integrity verify.
@@ -198,6 +214,52 @@ class DevSubsystem(BaseSubsystem):
                     print(f"  - {ch}")
                 return 0
             elif args.subaction == "sync":
+                if getattr(args, "check", False):
+                    # T1 parity check (read-only, 2s budget): compare the
+                    # SQLite ledger HEAD against every version carrier on
+                    # disk. Exit 0 = parity, 1 = drift. External composition
+                    # over core APIs only (release_ledger stays untouched).
+                    import re as _re
+                    ok, parity_msg = verify_release_parity()
+                    rows = [("system.json (root)", ok, parity_msg)]
+                    latest = get_latest_release()
+                    ledger_ver = latest["version"] if latest else None
+                    ledger_date = latest["release_date"] if latest else None
+                    json_path = os.path.join(VAULT_ROOT, "and_os", "etc", "RELEASE_LEDGER.json")
+                    if ledger_ver and os.path.exists(json_path):
+                        try:
+                            with open(json_path, "r", encoding="utf-8") as f:
+                                led = json.load(f)
+                            led_ok = led.get("activeVersion") == ledger_ver and led.get("releaseDate") == ledger_date
+                            rows.append((
+                                "RELEASE_LEDGER.json", led_ok,
+                                f"activeVersion={led.get('activeVersion')} releaseDate={led.get('releaseDate')} (expected v{ledger_ver} {ledger_date})",
+                            ))
+                        except (OSError, ValueError) as err:
+                            rows.append(("RELEASE_LEDGER.json", False, f"unreadable: {err}"))
+                    else:
+                        rows.append(("RELEASE_LEDGER.json", False, "missing or ledger empty"))
+                    md_path = os.path.join(VAULT_ROOT, "and_os", "etc", "CHANGELOG.md")
+                    if ledger_ver and os.path.exists(md_path):
+                        try:
+                            with open(md_path, "r", encoding="utf-8") as f:
+                                head = f.read(4096)
+                            m = _re.search(r"\*\*Current Production Version:\*\* `v([\d.]+)` \(([\d-]+)\)", head)
+                            md_ok = bool(m) and m.group(1) == ledger_ver and m.group(2) == ledger_date
+                            rows.append(("CHANGELOG.md", md_ok, m.group(0) if m else "current-version line not found"))
+                        except OSError as err:
+                            rows.append(("CHANGELOG.md", False, f"unreadable: {err}"))
+                    else:
+                        rows.append(("CHANGELOG.md", False, "missing or ledger empty"))
+                    drift = [r for r in rows if not r[1]]
+                    print("=== 🪞 AnD os Version Parity Check (T1, read-only) ===")
+                    for name, row_ok, detail in rows:
+                        print(f"  • {'✅' if row_ok else '🔴'} {name}: {detail}")
+                    if drift:
+                        print(f"⚠️  Parity DRIFT on {len(drift)} carrier(s). Repair: sys_cli release sync (write mode) or a new bump.")
+                        return 1
+                    print("✅ Version parity: all carriers match the ledger HEAD.")
+                    return 0
                 sync_projections()
                 print("✅ The projections of the RELEASE_LEDGER.json and the CHANGELOG.md were synchronized from the SQLite.")
                 return 0

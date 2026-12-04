@@ -264,7 +264,7 @@ def main():
     p_know.add_argument("--checklist", default="", help="The checklist items separated by a semicolon (;)")
 
     p_health = subparsers.add_parser("register-health", help="The registration of the medical fact or the consultation into the time series")
-    p_health.add_argument("--patient", required=True, choices=["andrey", "misha", "yulia", "pavel", "mom"], help="The patient ID")
+    p_health.add_argument("--patient", required=True, choices=["operator", "the patient", "yulia", "pavel", "mom"], help="The patient ID")
     p_health.add_argument("--type", choices=["fact", "consultation"], default="fact", help="The record type (fact or consultation)")
     p_health.add_argument("--date", required=True, help="The test/visit date (YYYY-MM-DD)")
     p_health.add_argument("--key", default="", help="The marker key (wbc, crp, alt, ast, etc.)")

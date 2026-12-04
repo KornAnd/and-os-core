@@ -1,6 +1,6 @@
 """
 test_root_and_state_provenance.py — Unit Tests for C4A (Roots & Provenance State)
-AnD os v1.2.0 — Core Architecture Verification
+AnD os v1.7.0 — Core Architecture Verification
 """
 
 import os
@@ -22,9 +22,40 @@ from and_os.lib.core.state import (
     set_domain_state,
     create_unknown_domain_state,
 )
+import and_os.lib.core.state as core_state  # 29.11 GO: the STATE_FILE patch target
 
 
 class TestRootAndStateProvenance(unittest.TestCase):
+
+    # 29.11 GO (D-1): hermetic provenance tests.
+    # (a) The ambient env must not steer the root tests: the supervisor's
+    #     launchd env carries AND_VAULT_ROOT into every child, and a valid
+    #     inherited override shadowed the invalid-AND_ROOT contract under
+    #     quick_verify ("RootResolutionError not raised").
+    # (b) The domain-state tests must not read/write the production
+    #     and_os/var/domain_states.json (an old run left a 'test_domain'
+    #     key in the live state — found in the 29.11 audit).
+    _ENV_OVERRIDES = ("AND_VAULT_ROOT", "AND_ROOT")
+
+    def setUp(self):
+        self._saved_env = {k: os.environ.get(k) for k in self._ENV_OVERRIDES}
+        for k in self._ENV_OVERRIDES:
+            os.environ.pop(k, None)
+        self._state_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state_tmp.cleanup)
+        self._orig_state_file = core_state.STATE_FILE
+        self.addCleanup(setattr, core_state, "STATE_FILE", self._orig_state_file)
+        core_state.STATE_FILE = os.path.join(
+            self._state_tmp.name, "domain_states.json")
+        super().setUp()
+
+    def tearDown(self):
+        super().tearDown()
+        for k, v in self._saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
     # -----------------------------------------------------------------------
     # 1. Root Config & Discovery Tests

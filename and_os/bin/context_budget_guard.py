@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-context_budget_guard.py — Context budget guard and phase compactor for AnD os v1.2.0.
+context_budget_guard.py — Context budget guard and phase compactor for AnD os v1.7.0.
 Island 8 (Kernel Core) <-> the agent's instrumental runtime.
 
 Provides:
@@ -19,7 +19,7 @@ import json
 import time
 from typing import Dict, Any, Optional
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 # Rule #71 (Vault Purity): session counters are cache data, not Vault state.
 SESSION_CACHE_DIR = os.path.join(os.path.expanduser("~/.and_os"), "var", "cache", "sessions")
 os.makedirs(SESSION_CACHE_DIR, exist_ok=True)

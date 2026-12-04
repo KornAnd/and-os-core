@@ -30,7 +30,10 @@ class MediaSubsystem(BaseSubsystem):
         # animatic
         p_anim = subparsers.add_parser("animatic", help="The generation of the animatic and the shot timeline by the scenario beats")
         p_anim.add_argument("title", help="The shot/episode name (e.g. E010_SH010)")
-        p_anim.add_argument("--framework", choices=["save_the_cat", "hero_journey", "story_circle", "dan_harmon", "three_act", "hybrid"], default="hybrid", help="The dramaturgical framework")
+        # audit 23.11 F-S1: the axis was WRONG (dramaturgical story frameworks) while the
+        # engine SSoT (hybrid_animatic_director.py) implements the Target Framework Gate —
+        # the execution environment. Aligned to the engine; SKILL.md (cut-suite M1) matches.
+        p_anim.add_argument("--framework", choices=["comfyui", "blender", "hybrid"], default="hybrid", help="Target Framework Gate (execution environment): comfyui | blender | hybrid")
         p_anim.add_argument("--beats", help="The path to the scene beats JSON file or the raw text")
         p_anim.add_argument("--comfy-export", action="store_true", help="Export the nodes structure for the ComfyUI")
         p_anim.add_argument("--json", action="store_true", help="The output in the JSON format")
@@ -67,7 +70,7 @@ class MediaSubsystem(BaseSubsystem):
 
         # montage
         p_montage = subparsers.add_parser("montage", help="The generative video editing and the orchestration of the timelines (Montage Hub)")
-        p_montage.add_argument("montage_sub", nargs="?", default="info", help="The montage subcommand: info, build, render, beat, conform, audit")
+        p_montage.add_argument("montage_sub", nargs="?", default="info", help="The montage subcommand: info, ffmpeg (assembly runs through the tools registry, see SKILL.md)")
         p_montage.add_argument("extra_args", nargs="*", help="The additional arguments for the montage_cli.py")
 
     @classmethod

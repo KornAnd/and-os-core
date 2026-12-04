@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
 class ToolchainManager:
-    VAULT_ROOT = Path(os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))))
+    VAULT_ROOT = Path(os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
     CONFIG_PATH = VAULT_ROOT / "and_os/etc/toolchain.lock.json"
     CANONICAL_VENV = VAULT_ROOT / "and_os/.venv"
     CANONICAL_PY = CANONICAL_VENV / "bin/python"
@@ -100,7 +100,7 @@ class ToolchainManager:
             try:
                 p = subprocess.run([bun_bin, "--version"], capture_output=True, text=True, timeout=2)
                 bun_ver = p.stdout.strip()
-            except Exception:
+            except (OSError, subprocess.SubprocessError):
                 pass
 
         results["stack"]["bun"] = {
@@ -118,7 +118,7 @@ class ToolchainManager:
             out = p.stdout or p.stderr
             if "Swift version" in out:
                 swift_ver = out.splitlines()[0]
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             pass
 
         results["stack"]["swift"] = {
@@ -139,7 +139,7 @@ class ToolchainManager:
                 if "videotoolbox" in txt:
                     ffmpeg_ok = True
                     ffmpeg_encoders = [e for e in ["h264_videotoolbox", "hevc_videotoolbox"] if e in txt]
-            except Exception:
+            except (OSError, subprocess.SubprocessError):
                 pass
 
         results["stack"]["ffmpeg"] = {
@@ -166,7 +166,9 @@ class ToolchainManager:
                     comfy_details["torch"] = t_ver
                     comfy_details["mps"] = (mps == "True")
                     comfy_ok = (mps == "True")
-            except Exception:
+            # ValueError: the torch/MPS stdout unpack is a real failure
+            # mode (malformed probe output), tolerated like the others.
+            except (OSError, subprocess.SubprocessError, ValueError):
                 pass
 
         results["stack"]["comfyui"] = {

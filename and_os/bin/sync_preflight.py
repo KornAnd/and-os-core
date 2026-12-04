@@ -154,6 +154,56 @@ def generate_preflight_summary(hours: float = 12.0) -> Dict[str, Any]:
         }
     }
 
+# Rule №41 collision scan: machine-generated channels are historical
+# artifacts, not local rules — excluded by directory name.
+RULE_COLLISION_EXCLUDE_DIRS = {".git", "node_modules", ".archive", ".trash",
+                               "dev_snapshots", "vault_shadow", ".venv"}
+RULE_COLLISION_PATTERNS = ("rm -rf", "git push --force", "no tests",
+                           "ignore rules")
+
+
+def _is_rule_file(name: str) -> bool:
+    """Rule #41 target: a local rule file (not the canonical rules.md corpus)."""
+    fl = name.lower()
+    if fl in (".windsurfrules", ".cursorrules"):
+        return True
+    return "rule" in fl and fl.endswith(".md") and name != "rules.md"
+
+
+def _scan_rule_file(path: str, vault_root: str) -> List[tuple]:
+    """Returns [(relpath, line, pattern)] hits found in one rule file."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as rf:
+            lines = rf.readlines()
+    except OSError as err:
+        sys.stderr.write(
+            f"[sync_preflight] warning checking rules in {path}: {err}\n")
+        return []
+    rel = os.path.relpath(path, vault_root)
+    return [(rel, lineno, pat)
+            for lineno, line in enumerate(lines, 1)
+            for pat in RULE_COLLISION_PATTERNS
+            if pat in line.lower()]
+
+
+def scan_rule_collisions(vault_root: str) -> List[tuple]:
+    """Rule #41: scan local rule files for forbidden directive patterns.
+
+    Returns [(relpath, line, pattern), ...] — every collision carries its
+    location so the preflight warning is diagnosable (24.11 anchor audit
+    F2: the previous count-only output was undiagnosable).
+    """
+    collisions: List[tuple] = []
+    for root, dirs, files in os.walk(vault_root):
+        dirs[:] = [d for d in dirs if d not in RULE_COLLISION_EXCLUDE_DIRS]
+        for f in files:
+            if not _is_rule_file(f):
+                continue
+            collisions.extend(
+                _scan_rule_file(os.path.join(root, f), vault_root))
+    return collisions
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Pre-flight delta scanner & synchronizer")
@@ -189,24 +239,13 @@ def main():
                 print(f"  📁 {cat}: {', '.join(flist)}")
         
         # Rule №41: Scoped Rules Consistency Gate Check
-        rule_issues = 0
-        forbidden_patterns = ["rm -rf", "git push --force", "no tests", "ignore rules"]
-        for root, dirs, files in os.walk(VAULT_ROOT):
-            dirs[:] = [d for d in dirs if d not in [".git", "node_modules", ".archive", ".trash"]]
-            for f in files:
-                fl = f.lower()
-                if fl in [".windsurfrules", ".cursorrules"] or ("rule" in fl and f.endswith(".md") and f != "rules.md"):
-                    try:
-                        with open(os.path.join(root, f), "r", encoding="utf-8") as rf:
-                            c = rf.read().lower()
-                        if any(p in c for p in forbidden_patterns):
-                            rule_issues += 1
-                    except OSError as e:
-                        sys.stderr.write(f"[sync_preflight] Warning checking rules in {fp}: {e}\n")
-        if rule_issues == 0:
+        collisions = scan_rule_collisions(VAULT_ROOT)
+        if not collisions:
             print("⚖️ Module and chat rules are aligned with the Global Kernel (Rule #41: PASS).")
         else:
-            print(f"⚠️ WARNING: {rule_issues} collisions found in the local rules (Rule #41: WARN)!")
+            print(f"⚠️ WARNING: {len(collisions)} collisions found in the local rules (Rule #41: WARN):")
+            for rel, ln, pat in collisions:
+                print(f"   • {rel}:{ln} — {pat!r}")
 
         # Rule №54: Holistic Component Binding Check (<5ms)
         skills_dir = os.path.join(AND_OS_ROOT, "lib/skills")

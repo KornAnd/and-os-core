@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Component Lifecycle & Registration Engine (register_component.py)
-AnD os v1.2.0 - Modular Architecture Infrastructure
+AnD os v1.7.0 - Modular Architecture Infrastructure
 
 The automated tool for the safe addition, the update and the registration:
 1. The New Skills (and_os/lib/skills/<name>/SKILL.md -> the symlink .opencode/skills/ -> CONTEXT.md -> ROUTING.md)
@@ -267,7 +267,7 @@ def register_module(hub: str, name: str, source_file: str, role: str, commands: 
     }
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AnD os v1.2.0 Component Registrar")
+    parser = argparse.ArgumentParser(description="AnD os v1.7.0 Component Registrar")
     subparsers = parser.add_subparsers(dest="command", help="Commands")
     
     # 1. new-skill

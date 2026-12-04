@@ -41,13 +41,36 @@ def normalize_path(path_str: str) -> str:
     """Normalizes path for cross-platform consistency (always uses standard separators)."""
     return os.path.normpath(path_str).replace("\\", "/")
 
+def _apple_quote(value: str) -> str:
+    """Escapes a value for a double-quoted AppleScript string (F-SEC-1, 26.11).
+
+    A caller-controlled payload must not be able to break out of the
+    string literal: backslash, double quote, and line breaks are escaped
+    so an osascript -e payload stays a single inert string.
+    """
+    return (value.replace("\\", "\\\\")
+                .replace('"', '\\"')
+                .replace("\n", "\\n")
+                .replace("\r", "\\r"))
+
+def _ps_quote(value: str) -> str:
+    """Escapes a value for a single-quoted PowerShell string (F-SEC-1, 26.11).
+
+    Inside PowerShell single-quoted literals the only escape is doubling
+    the quote character itself.
+    """
+    return value.replace("'", "''")
+
 def notify(title: str, message: str, subtitle: str = "") -> bool:
     """Dispatches a native system desktop notification across macOS, Linux, and Windows."""
     os_type = get_os_type()
     try:
         if os_type == OS_MAC:
-            sub_part = f'subtitle "{subtitle}"' if subtitle else ""
-            script = f'display notification "{message}" with title "{title}" {sub_part}'
+            # F-SEC-1 (26.11): escape every payload slot - unescaped
+            # interpolation allowed an AppleScript break-out.
+            sub_part = f'subtitle "{_apple_quote(subtitle)}"' if subtitle else ""
+            script = (f'display notification "{_apple_quote(message)}" '
+                      f'with title "{_apple_quote(title)}" {sub_part}')
             subprocess.run(["osascript", "-e", script], capture_output=True, check=False)
             return True
         elif os_type == OS_LINUX:
@@ -60,7 +83,7 @@ def notify(title: str, message: str, subtitle: str = "") -> bool:
             $notify = new-object system.windows.forms.notifyicon
             $notify.icon = [system.drawing.systemicons]::information
             $notify.visible = $true
-            $notify.showballoontip(3000, '{title}', '{message}', [system.windows.forms.tooltipicon]::info)
+            $notify.showballoontip(3000, '{_ps_quote(title)}', '{_ps_quote(message)}', [system.windows.forms.tooltipicon]::info)
             """
             subprocess.run(["powershell", "-Command", ps_script], capture_output=True, check=False)
             return True
@@ -94,8 +117,13 @@ def open_browser(url: str) -> bool:
             webbrowser.open(url)
             return True
     except Exception:
-        webbrowser.open(url)
-        return True
+        # 26.11 core audit s6: the fallback itself can fail — a failed
+        # open must report False, not success.
+        try:
+            webbrowser.open(url)
+            return True
+        except Exception:
+            return False
     return False
 
 def get_secret(key_name: str) -> Optional[str]:

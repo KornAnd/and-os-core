@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "and-os-core"
-version = "1.3.0"
+version = "1.7.0"
 description = "Deterministic Microkernel & Operating System for Autonomous AI Coding Agents"
 readme = "README.md"
-authors = [{ name = "Andrey Korenkov" }]
+authors = [{ name = "System Architect" }]
 license = { text = "MIT" }
 requires-python = ">=3.10"
 classifiers = [

@@ -35,10 +35,10 @@ The **AnD os Microkernel** ships with 12 canonical, production-tested skills adh
 - **Canary Probe:** `python3 and_os/bin/architect_engine.py list`
 
 ### 2. `task-graph`
-- **Version:** `1.3.0` | **Domain:** `system`
+- **Version:** `2.0.0` | **Domain:** `system`
 - **Trigger:** When planning tasks spanning $>3$ files or needing parallel agent dispatch.
-- **Key Protocol:** Converts user briefs into a Directed Acyclic Graph (DAG) with **to-tickets** vertical tracer-bullet slicing. Automatically audits file contention (`MUTUAL_EXCLUSION_REQUIRED`) to prevent subagents from editing the same file in parallel.
-- **Canary Probe:** `python3 and_os/bin/task_db_engine.py --help`
+- **Key Protocol:** Converts user briefs into a Directed Acyclic Graph (DAG) with **to-tickets** vertical tracer-bullet slicing. Automatically audits file contention (`MUTUAL_EXCLUSION_REQUIRED`) to prevent subagents from editing the same file in parallel. **W7-REMOVE (POL-12, 02.12): the planning-only scope** — the SQLite task-index surface is GONE (the tracker the disabled, the `task_vault.db` the frozen dead archive).
+- **Canary Probe:** `python3 and_os/bin/graph_builder.py --help`
 
 ### 3. `dev-flow`
 - **Version:** `2.0.0` | **Domain:** `system`
@@ -111,7 +111,7 @@ The **AnD os Microkernel** ships with 12 canonical, production-tested skills adh
 ### Краткий функциональный гид:
 
 1. **`system-architect` (v1.2):** Архитектурный предпроектный допрос (*Phase -1 Grilling*). Агент задает строго 6 калибрующих вопросов с готовыми рекомендациями до того, как создаст первый файл спецификации или кода.
-2. **`task-graph` (v1.3):** Превращение больших задач в ориентированный ациклический граф (DAG) и вертикальные срезы тикетов (*to-tickets / tracer-bullets*). Защищает параллельных агентов от редактирования одних и тех же файлов (`MUTUAL_EXCLUSION_REQUIRED`).
+2. **`task-graph` (v2.0):** Превращение больших задач в ориентированный ациклический граф (DAG) и вертикальные срезы тикетов (*to-tickets / tracer-bullets*). Защищает параллельных агентов от редактирования одних и тех же файлов (`MUTUAL_EXCLUSION_REQUIRED`). **W7-REMOVE (POL-12, 02.12): planning-only** — SQLite-индекс задач удалён (трекер заглушён, `task_vault.db` — замороженный архив, данные не удаляются).
 3. **`dev-flow` (v2.0):** Железный закон TDD и протокол *Red-Loop-First*. Запрещено трогать рабочий код, пока сбой не воспроизведён в минимальном изолированном тесте. Интегрирует стандарт чистого кода Мартина (Uncle Bob).
 4. **`system-audit` (v2.0):** 8-кольцевой аудит здоровья ядра Health Grid + 4-вопросный *Test Value Bar*. Тест сохраняется только при наличии мутационного доказательства его пользы; при удалении оформляется карточка *Retirement Card*.
 5. **`memory` (v2.0):** Замкнутый контур самообучения (Pre-flight Recall ловушек за $<15$ мс и Post-flight Learn решений) + реестр архитектурных решений ADR.

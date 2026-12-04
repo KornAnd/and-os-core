@@ -2,7 +2,7 @@
 """
 sys_cli.py — Unified Modular Dispatcher of AnD os (Modular Core CLI).
 Consolidates all system scripts and core modules into a single CLI with telemetry and IPC:
-  - sys_cli.py audit [--deep] [--compact] [--fix]
+  - sys_cli.py audit [--compact] [--fix]
   - sys_cli.py sync [--fix] [--path PATH]
   - sys_cli.py state [--get DOMAIN | --get-all | --sync-auto | --set DOMAIN --key KEY --val VAL]
   - sys_cli.py vacuum [--all | --vault | --pulsar] [--dry-run]
@@ -32,56 +32,66 @@ if sys.version_info[:2] != (3, 12):
 import os
 import json
 import time
+import shutil
 import socket
 import argparse
+import pathlib  # S-16 (25.11): ToolchainManager gets the real vault root
 import subprocess
+from concurrent.futures import ThreadPoolExecutor  # S-03 (25.11): sync --parallel
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 
 AI_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(AI_SCRIPT_DIR, "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(AI_SCRIPT_DIR, "../.."))
 if VAULT_ROOT not in sys.path:
     sys.path.insert(0, VAULT_ROOT)
 PULSAR_ROOT = os.getenv("PULSAR_ROOT", os.path.expanduser("./pulsar"))
+# S-09 (25.11): home paths are module constants — the 25.11 audit found six
+# inline os.path.expanduser("~/.<app>") calls scattered across the kernel.
+XCODE_ROOT = os.getenv("XCODE_ROOT", os.path.expanduser("./xcode"))
+LAUNCH_AGENTS_DIR = os.path.expanduser("~/Library/LaunchAgents")
+GEMINI_CONFIG_DIR = os.path.expanduser("~/.gemini/config")
+GEMINI_ANTIGRAVITY_DIR = os.path.join(os.path.dirname(GEMINI_CONFIG_DIR), "antigravity")
+OPENCODE_GLOBAL_CONFIG = os.path.expanduser("~/.config/opencode/opencode.json")
+OPENCODE_HOME_CONFIG = os.path.expanduser("~/.opencode/opencode.json")
+SUPERVISOR_PLIST = "com.and_os.core_supervisor"
 
 # Rule #68: Toolchain & Environment Parity Invariant (Auto-reexec under canonical .venv)
 try:
     from and_os.lib.core.toolchain import ToolchainManager
-    ToolchainManager(Path(VAULT_ROOT) if 'Path' in globals() else None).ensure_canonical_python(auto_reexec=True)
+    ToolchainManager(pathlib.Path(VAULT_ROOT)).ensure_canonical_python(auto_reexec=True)
 except (ImportError, AttributeError, OSError) as err:
     sys.stderr.write(f"[sys_cli] Notice: toolchain auto-reexec skipped ({err})\n")
 
-def run_script(script_name: str, args_list: list, no_bytecode: bool = False) -> Dict[str, Any]:
-    search_paths = [
-        AI_SCRIPT_DIR,
-        os.path.abspath(os.path.join(AI_SCRIPT_DIR, "../boot")),
-        os.path.abspath(os.path.join(AI_SCRIPT_DIR, "../sbin")),
-        os.path.abspath(os.path.join(VAULT_ROOT, "and_os/bin")),
-        os.path.abspath(os.path.join(VAULT_ROOT, "and_os/lib/health")),
-    ]
-    script_path = None
-    for sp in search_paths:
-        candidate = os.path.join(sp, script_name)
-        if os.path.exists(candidate):
-            script_path = candidate
-            break
-            
-    if not script_path:
-        return {"stdout": f"❌ Script {script_name} not found across and_os/ or Nero/", "stderr": "Not found", "returncode": 1}
-    
-    cmd = [sys.executable]
-    child_env = None
-    if no_bytecode:
-        cmd.append("-B")
-        child_env = os.environ.copy()
-        child_env["PYTHONDONTWRITEBYTECODE"] = "1"
-    cmd.extend([script_path] + args_list)
-    res = subprocess.run(cmd, capture_output=True, text=True, env=child_env)
-    return {
-        "stdout": res.stdout,
-        "stderr": res.stderr,
-        "returncode": res.returncode
-    }
+# S-12 (26.11): run_script / auto_log_telemetry / _require_binary are
+# defined exactly once in cli_subsystems/base.py (SSoT: deterministic
+# PYTHONPATH env for every child) and consumed by both dispatch paths —
+# the 25.11 dual definition (search-path and env divergence) is retired.
+from and_os.bin.cli_subsystems.base import (  # noqa: E402  (S-12 SSoT)
+    _require_binary,
+    auto_log_telemetry,
+    run_script,
+)
+
+def run_child(script_name: str, args_list: list, telemetry_task: str = None,
+              telemetry_skill: str = "sys_cli", **script_kwargs) -> int:
+    """S-05 (26.11): the single child-runner for the monolithic dispatch.
+
+    25.11 deep audit (S-05, P2): inline main() branches dropped the child
+    return code on ~16 commands (they exited 0 on failure) while the fast
+    path propagated it — the same command exited 0 or N depending on which
+    path ran. run_child() is the unified contract: print both channels,
+    fire telemetry only when a task name is given, and RETURN the child rc
+    — the branch must sys.exit() with it. Both dispatch paths now observe
+    identical exit codes by construction.
+    """
+    res = run_script(script_name, args_list, **script_kwargs)
+    print(res.get("stdout", ""), end="")
+    if res.get("stderr"):
+        print(res["stderr"], file=sys.stderr)
+    if telemetry_task:
+        auto_log_telemetry(telemetry_task, skill=telemetry_skill)
+    return res.get("returncode", 0)
 
 def oc_permission_table_edit_bypass(db_paths: Optional[tuple] = None) -> List[tuple]:
     """P1-2 (22.11 deep audit, AUDIT_SYSTEM_DEEP): detect 'Always allow'
@@ -134,8 +144,8 @@ def sync_global_rules() -> None:
         "DEV_PROTOCOL.md": os.path.join(VAULT_ROOT, "and_os", "etc", "DEV_PROTOCOL.md")
     }
     targets = [
-        os.path.expanduser("~/.gemini/config"),
-        os.path.expanduser("~/.gemini/antigravity"),
+        GEMINI_CONFIG_DIR,
+        GEMINI_ANTIGRAVITY_DIR,
         os.path.join(PULSAR_ROOT, "docs"),
         os.path.join(PULSAR_ROOT, "mc_doc")
     ]
@@ -167,7 +177,7 @@ def sync_global_rules() -> None:
 
 def print_agent_motd() -> None:
     """L1 Fast Agent Capsule / MOTD Banner (~80 tokens). Output once on init/preflight."""
-    ver = "1.2.0"
+    ver = "1.7.0"
     rel_summary = ""
     try:
         from and_os.lib.core.root_config import get_system_version
@@ -203,24 +213,18 @@ def print_agent_motd() -> None:
         tc_res = ToolchainManager().check_parity()
         tc_icon = "🟢" if tc_res["passed"] else "🔴"
         tc_py = tc_res["stack"].get("python", {}).get("active", "unknown")
-        print(f"⚙️ TOOLCHAIN: {tc_icon} Python {tc_py} (Target: 3.12.11) | Bun 1.3 | Swift 6.4 | FFmpeg 9")
+        # 26.11 (core audit s6): render the live golden stack, not a
+        # hardcoded major-version placeholder (drifted on every upgrade).
+        tc_bun = str(tc_res["stack"].get("bun", {}).get("version", "?"))
+        tc_swift_parts = str(tc_res["stack"].get("swift", {}).get("version", "")).split()
+        tc_swift = tc_swift_parts[3] if len(tc_swift_parts) > 3 else "?"
+        tc_ff = "OK" if tc_res["stack"].get("ffmpeg", {}).get("passed") else "FAIL"
+        print(f"⚙️ TOOLCHAIN: {tc_icon} Python {tc_py} (Target: 3.12.11) | "
+              f"Bun {tc_bun} | Swift {tc_swift} | FFmpeg {tc_ff}")
     except (ImportError, AttributeError, KeyError) as err:
         sys.stderr.write(f"[sys_cli:motd] Notice: toolchain check skipped ({err})\n")
     print("🏁 DoD: sys_cli verify PASS (Rule #65) + audit PASS + блок 'НЕ ПРОВЕРЕНО'")
     print("=" * 65)
-
-def auto_log_telemetry(task: str, mode: str = "SYSTEM", skill: str = "sys_cli", result: str = "success") -> None:
-    telemetry_script = os.path.join(AI_SCRIPT_DIR, "telemetry_logger.py")
-    if os.path.exists(telemetry_script):
-        cmd = [
-            sys.executable, telemetry_script,
-            "--task", task,
-            "--mode", mode,
-            "--skill", skill,
-            "--ctx", "min",
-            "--result", result
-        ]
-        subprocess.run(cmd, capture_output=True, text=True)
 
 def cmd_audit(args: Any) -> None:
     from and_os.bin.cli_subsystems import get_subsystem
@@ -229,7 +233,7 @@ def cmd_audit(args: Any) -> None:
     if ret != 0:
         sys.exit(ret)
 
-def cmd_sync(args: Any) -> None:
+def cmd_sync(args: Any) -> int:
     flags = ["--fix"] if args.fix else ["--check"]
     if args.path:
         flags.extend(["--path", args.path])
@@ -237,7 +241,10 @@ def cmd_sync(args: Any) -> None:
     print(res["stdout"])
     if res["stderr"]:
         print(res["stderr"], file=sys.stderr)
-    
+    # S-05a (26.11): the command rc is the worst child rc — a failed
+    # component must not masquerade as a completed sync.
+    rc = res.get("returncode", 0)
+
     if getattr(args, "parallel", False):
         print("🚀 Запуск параллельной синхронизации фоновых компонентов (ThreadPoolExecutor)...")
         tasks = [
@@ -251,31 +258,47 @@ def cmd_sync(args: Any) -> None:
             for i, fut in enumerate(futures):
                 res_i = fut.result()
                 label = tasks[i][2]
-                print(f"{label} завершена [OK].")
+                rc_i = res_i.get("returncode", 0)
+                if rc_i != 0:
+                    rc = rc if rc != 0 else rc_i
+                    print(f"{label} завершена [FAIL rc={rc_i}].")
+                    if res_i.get("stderr"):
+                        print(res_i["stderr"], file=sys.stderr)
+                else:
+                    print(f"{label} завершена [OK].")
     else:
         # Auto sync domain states
         state_res = run_script("state_manager.py", ["--sync-auto"])
+        rc = rc if rc != 0 else state_res.get("returncode", 0)
+        if state_res.get("stderr"):
+            print(state_res["stderr"], file=sys.stderr)
         print("⚡ Авто-экстракция состояний доменов завершена.")
 
         # Auto index tasks
         task_res = run_script("task_db_engine.py", [])
+        rc = rc if rc != 0 else task_res.get("returncode", 0)
+        if task_res.get("stderr"):
+            print(task_res["stderr"], file=sys.stderr)
         print("⚡ Индексация задач в SQLite завершена.")
 
         # Auto check/update Obsidian Blueprint (once a month)
         bp_res = run_script("obsidian_blueprint_generator.py", [])
+        rc = rc if rc != 0 else bp_res.get("returncode", 0)
         if bp_res.get("stdout"):
             print(f"⚡ {bp_res['stdout'].strip()}")
 
         # Auto update Toolchain and Runtime Environment map
         tc_res = run_script("system_tools_map.py", ["--build"])
+        rc = rc if rc != 0 else tc_res.get("returncode", 0)
         print("⚡ Регламент версий рантаймов и библиотек (SYSTEM_TOOLCHAIN) синхронизирован.")
 
     # Auto sync global rules to ~/.gemini and Pulsar workspaces
     sync_global_rules()
 
     auto_log_telemetry(f"Sync context ({'fix' if args.fix else 'check'})", skill="sys.sync")
+    return rc
 
-def cmd_state(args: Any) -> None:
+def cmd_state(args: Any) -> int:
     flags = []
     if args.sync_auto:
         flags.append("--sync-auto")
@@ -290,9 +313,12 @@ def cmd_state(args: Any) -> None:
     
     res = run_script("state_manager.py", flags)
     print(res["stdout"])
+    if res.get("stderr"):
+        print(res["stderr"], file=sys.stderr)
     auto_log_telemetry("State Manager query", skill="sys.state")
+    return res.get("returncode", 0)
 
-def cmd_chunk(args: Any) -> None:
+def cmd_chunk(args: Any) -> int:
     flags = ["--file", args.file]
     if args.act:
         flags.extend(["--act", str(args.act)])
@@ -303,9 +329,12 @@ def cmd_chunk(args: Any) -> None:
     
     res = run_script("script_chunker.py", flags)
     print(res["stdout"])
+    if res.get("stderr"):
+        print(res["stderr"], file=sys.stderr)
     auto_log_telemetry("Script Chunker query", skill="sys.chunker")
+    return res.get("returncode", 0)
 
-def cmd_taskdb(args: Any) -> None:
+def cmd_taskdb(args: Any) -> int:
     flags = []
     if args.index:
         flags.append("--index")
@@ -320,9 +349,12 @@ def cmd_taskdb(args: Any) -> None:
     
     res = run_script("task_db_engine.py", flags)
     print(res["stdout"])
+    if res.get("stderr"):
+        print(res["stderr"], file=sys.stderr)
     auto_log_telemetry("Task DB query/index", skill="sys.taskdb")
+    return res.get("returncode", 0)
 
-def cmd_deconstruct(args: Any) -> None:
+def cmd_deconstruct(args: Any) -> int:
     flags = [args.target]
     if getattr(args, "json", False):
         flags.append("--json")
@@ -334,8 +366,9 @@ def cmd_deconstruct(args: Any) -> None:
     if res.get("stderr"):
         print(res["stderr"], file=sys.stderr)
     auto_log_telemetry(f"App deconstruction: {args.target}", skill="app-deconstructor")
+    return res.get("returncode", 0)
 
-def cmd_postmortem(args: Any) -> None:
+def cmd_postmortem(args: Any) -> int:
     flags = [args.sprint]
     if getattr(args, "file", None):
         flags.extend(["--file", args.file])
@@ -349,8 +382,9 @@ def cmd_postmortem(args: Any) -> None:
     if res.get("stderr"):
         print(res["stderr"], file=sys.stderr)
     auto_log_telemetry(f"Production postmortem: {args.sprint}", skill="postmortem-analyzer")
+    return res.get("returncode", 0)
 
-def cmd_contract(args: Any) -> None:
+def cmd_contract(args: Any) -> int:
     flags = [args.operation_id]
     if getattr(args, "desc", None):
         flags.extend(["--desc", args.desc])
@@ -371,8 +405,9 @@ def cmd_contract(args: Any) -> None:
     if res.get("stderr"):
         print(res["stderr"], file=sys.stderr)
     auto_log_telemetry(f"Contract generation: {args.operation_id}", skill="api-contract-generator")
+    return res.get("returncode", 0)
 
-def cmd_bible(args: Any) -> None:
+def cmd_bible(args: Any) -> int:
     flags = [args.script_file]
     if getattr(args, "json", False):
         flags.append("--json")
@@ -384,24 +419,9 @@ def cmd_bible(args: Any) -> None:
     if res.get("stderr"):
         print(res["stderr"], file=sys.stderr)
     auto_log_telemetry(f"Script bible extraction: {args.script_file}", skill="script-bible-extractor")
+    return res.get("returncode", 0)
 
-def cmd_montage(args: Any) -> None:
-    target = os.path.join(VAULT_ROOT, "and_os/opt/apps/montage_hub/montage_cli.py")
-    if not os.path.exists(target):
-        sys.stderr.write("montage_hub engine not found in and_os/opt/apps/montage_hub\n")
-        sys.exit(1)
-    sub = getattr(args, "montage_sub", None) or "info"
-    extra = getattr(args, "extra_args", []) or []
-    cmd = [sys.executable, str(target), sub] + extra
-    try:
-        res = subprocess.run(cmd)
-        auto_log_telemetry(f"Montage Hub: {sub}", skill="openmontage-builder")
-        sys.exit(res.returncode)
-    except (subprocess.SubprocessError, OSError) as e:
-        sys.stderr.write(f"Montage execution failed: {e}\n")
-        sys.exit(1)
-
-def cmd_preflight(args: Any) -> None:
+def cmd_preflight(args: Any) -> int:
     print_agent_motd()
     flags = []
     if getattr(args, "hours", None):
@@ -411,395 +431,58 @@ def cmd_preflight(args: Any) -> None:
     if res["stderr"]:
         print(res["stderr"], file=sys.stderr)
     auto_log_telemetry("Pre-flight scan & delta sync", skill="sys.preflight")
+    return res.get("returncode", 0)
 
-def cmd_init(args: Any) -> None:
+def cmd_init(args: Any) -> int:
     print_agent_motd()
     # Rule №47: Pre-Flight Cross-Chat Delta Scan first
     pf_res = run_script("sync_preflight.py", [])
     if pf_res["stdout"]:
         print(pf_res["stdout"], end="")
-    fix_flag = not args.check_only
-    res = run_script("sync_service.py", ["--json"] if args.json else [])
+    rc = pf_res.get("returncode", 0)
+    # S-04 (25.11): --check-only used to be computed into a dead local and
+    # dropped — the init always repaired. Forward the flag (sync_service.py
+    # declares it) so `init --check-only` is diagnostics-only.
+    sync_flags = ["--json"] if args.json else []
+    if args.check_only:
+        sync_flags.append("--check-only")
+    res = run_script("sync_service.py", sync_flags)
     if "stdout" in res:
         print(res["stdout"])
     else:
         print(json.dumps(res, ensure_ascii=False, indent=2))
-
-def cmd_project(args: Any) -> None:
-    sub = getattr(args, "subaction", "list")
-    if sub in ["pulsar", "xcode"]:
-        flags = [sub]
-        if getattr(args, "scan", False):
-            flags.append("--scan")
-        if getattr(args, "sync", False):
-            flags.append("--sync")
-        if getattr(args, "name", None):
-            flags.extend(["--name", args.name])
-        if getattr(args, "desc", None):
-            flags.extend(["--desc", args.desc])
-        if sub == "pulsar":
-            if getattr(args, "category", None):
-                flags.extend(["--category", args.category])
-            if getattr(args, "port", None):
-                flags.extend(["--port", str(args.port)])
-            if getattr(args, "repo", None):
-                flags.extend(["--repo", args.repo])
-        elif sub == "xcode":
-            if getattr(args, "type", None):
-                flags.extend(["--type", args.type])
-            if getattr(args, "source", None):
-                flags.extend(["--source", args.source])
-        if getattr(args, "status", None):
-            flags.extend(["--status", args.status])
-        if getattr(args, "tags", None):
-            flags.extend(["--tags", args.tags])
-        res = run_script("project_manager.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Project action: {args.subaction}", skill="sys.project")
-    else:
-
-        res = run_script("project_registry.py", [])
-        print(res["stdout"])
-        auto_log_telemetry("Project registry", skill="sys.project")
-
-def cmd_app(args: Any) -> None:
-    flags = []
-    if args.blueprint:
-        flags.extend(["blueprint", "--id", args.blueprint])
-    else:
-        flags.append("status")
-    res = run_script("app_bridge.py", flags)
-    print(res["stdout"])
-    auto_log_telemetry("App bridge query", skill="sys.app")
-
-def cmd_skills(args: Any) -> None:
-    # External Skills Gateway routing
-    if getattr(args, "search", None):
-        gateway_script = os.path.join(VAULT_ROOT, "and_os/lib/skills/external-skills-gateway/scripts/skills_gateway.py")
-        subprocess.run([sys.executable, gateway_script, "search", args.search])
-        auto_log_telemetry(f"Skills Gateway search: {args.search}", skill="sys.skills-gateway")
-        return
-    if getattr(args, "inspect", None):
-        gateway_script = os.path.join(VAULT_ROOT, "and_os/lib/skills/external-skills-gateway/scripts/skills_gateway.py")
-        subprocess.run([sys.executable, gateway_script, "inspect", args.inspect])
-        auto_log_telemetry(f"Skills Gateway inspect: {args.inspect}", skill="sys.skills-gateway")
-        return
-
-    flags = []
-    if getattr(args, "probe", False):
-        flags.append("--probe")
-    if getattr(args, "json", False):
-        flags.append("--json")
-    if getattr(args, "dormancy", False):
-        res = run_script("skill_dormancy_checker.py", [])
-    else:
-        res = run_script("sos_auditor.py", flags)
-    print(res.get("stdout", ""), end="")
     if res.get("stderr"):
         print(res["stderr"], file=sys.stderr)
-    auto_log_telemetry("Skills stack parallel audit", skill="sys.skills")
+    auto_log_telemetry("Init: preflight + service sync", skill="sys.init")
+    return rc if rc != 0 else res.get("returncode", 0)
 
-def cmd_skill(args: Any) -> None:
-    # Route meta-actions (create, lint, verify) to skill-creator engine
-    if args.skill_action in ["lint", "verify"]:
-        s_name = getattr(args, "skill_name", None)
-        val_script = os.path.join(VAULT_ROOT, "and_os/lib/skills/skill-creator/scripts/validate_skill.py")
-        hyg_script = os.path.join(VAULT_ROOT, "and_os/lib/skills/skill-creator/scripts/check_code_hygiene.py")
-        
-        if not s_name or s_name in ["--all", "all"]:
-            res1 = subprocess.run([sys.executable, val_script, "--all"], capture_output=True, text=True)
-            print(res1.stdout, end="")
-            if res1.stderr:
-                print(res1.stderr, file=sys.stderr, end="")
-            auto_log_telemetry("Full skill stack ABI lint", skill="sys.skill-creator")
-            return
+def cmd_daemon(args: Any) -> int:
+    # S-12-audit (26.11, core audit s3): the monolith no longer carries a
+    # second daemon implementation — the legacy copy truncated the
+    # supervisor STATUS payload at recv(4096) and printed a stale
+    # 2-service launchctl grid under a healthy supervisor. Both dispatch
+    # modes now run the single canonical handler (cmd_hub).
+    from and_os.bin.cli_subsystems.cmd_hub import cmd_daemon as _daemon_handler
+    return _daemon_handler(args)
 
-        skill_dir = os.path.join(VAULT_ROOT, "and_os/lib/skills", s_name)
-        res1 = subprocess.run([sys.executable, val_script, skill_dir], capture_output=True, text=True)
-        print(res1.stdout, end="")
-        if res1.stderr:
-            print(res1.stderr, file=sys.stderr, end="")
-            
-        res2 = subprocess.run([sys.executable, hyg_script, skill_dir], capture_output=True, text=True)
-        print(res2.stdout, end="")
-        if res2.stderr:
-            print(res2.stderr, file=sys.stderr, end="")
-        auto_log_telemetry(f"Skill lint: {s_name}", skill="sys.skill-creator")
-        return
-
-    flags = [args.skill_action]
-    if getattr(args, "skill_name", None):
-        flags.append(args.skill_name)
-    if getattr(args, "consumer", None):
-        flags.append(args.consumer)
-    if getattr(args, "topic", None):
-        flags.extend(["--topic", args.topic])
-    if getattr(args, "list", False):
-        flags.append("--list")
-    if getattr(args, "json", False):
-        flags.append("--json")
-    if getattr(args, "extra_args", None):
-        flags.extend(args.extra_args)
-    res = run_script("skill_bus.py", flags)
-    if "stdout" in res:
-        print(res["stdout"], end="")
-    if res.get("stderr"):
-        print(res["stderr"], file=sys.stderr, end="")
-    # 18.11 R8 (F8): attribute the real skill — the old hardcoded
-    # "sys.skill_bus" token made 100% of bus-routed runs unattributable
-    # in the Rule #18 governance report.
-    skill_token = (getattr(args, "skill_name", None)
-                   or getattr(args, "consumer", None)
-                   or "sys.skill_bus")
-    auto_log_telemetry(f"Skill bus {args.skill_action}: {getattr(args, 'skill_name', '')}", skill=skill_token)
-
-def cmd_daemon(args: Any) -> None:
-    import socket
-    target_name = getattr(args, "pos_target", "") or getattr(args, "target", "")
-    sock_candidates = [
-        os.path.expanduser("~/.and_os/var/run/supervisor.sock"),
-        os.path.join(VAULT_ROOT, "and_os/var/run/supervisor.sock")
-    ]
-    sup_sock = next((p for p in sock_candidates if os.path.exists(p)), None)
-    
-    # 1. Check if Master Supervisor is running
-    if sup_sock:
-        try:
-            s_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s_sock.settimeout(0.3)
-            s_sock.connect(sup_sock)
-            if args.action == "status":
-                s_sock.sendall(b"STATUS")
-                raw = s_sock.recv(4096).decode("utf-8")
-                s_sock.close()
-                data = json.loads(raw)
-                print("=== 🛰️ AnD os Master Supervisor Modules Status ===")
-                for s in data.get("services", []):
-                    icon = "🟢" if s["status"] in ["HEALTHY", "RUNNING", "SCHEDULED"] else "🔴"
-                    port_info = f"Port :{s['port']} ({s['latency_ms']}ms)" if s.get("port") else "Internal"
-                    pid_info = f"PID {s['pid']}" if s.get("pid") else "Cron/Standby"
-                    print(f"  • {s['name']} [{s['id']}]: {icon} {s['status']} | {port_info} | {pid_info}")
-                auto_log_telemetry(f"Daemon {args.action} (Supervisor)", skill="sys.daemon")
-                return
-            elif args.action == "restart":
-                cmd = f"RESTART {target_name or 'all'}"
-                s_sock.sendall(cmd.encode("utf-8"))
-                raw = s_sock.recv(1024).decode("utf-8")
-                s_sock.close()
-                print(f"  [OK] Сигнал перезапуска отправлен в Master Supervisor для '{target_name or 'all'}'.")
-                auto_log_telemetry(f"Daemon {args.action} (Supervisor)", skill="sys.daemon")
-                return
-        except (socket.error, OSError, json.JSONDecodeError) as sup_err:
-            # Supervisor socket unreachable or not ready, fallback to standalone launchctl
-            sys.stderr.write(f"[sys_cli:daemon] Notice: supervisor unavailable ({sup_err}), using launchctl fallback\n")
-
-    # 2. Standalone launchctl fallback
-    target_services = [
-        {"id": "mars_gantt", "name": "Pulsar Mars Gantt", "port": 8087, "plist": "com.pulsar.mars_gantt"},
-        {"id": "kot_gantt", "name": "Pulsar Kot Gantt", "port": 8092, "plist": "com.pulsar.kot_gantt"},
-    ]
-    
-    if args.action == "status":
-        print("=== 🛰️ macOS LaunchAgents & Pulsar Daemons Status (Standalone) ===")
-        for s in target_services:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(0.5)
-            res = sock.connect_ex(("127.0.0.1", s["port"]))
-            sock.close()
-            status_port = "🟢 LISTEN (127.0.0.1:" + str(s["port"]) + ")" if res == 0 else "🔴 DOWN"
-            
-            # Check launchctl
-            chk = subprocess.run(["launchctl", "list"], capture_output=True, text=True)
-            in_launchctl = s["plist"] in chk.stdout
-            status_agent = "🟢 LOADED" if in_launchctl else "⚪ NOT LOADED"
-            print(f"  • {s['name']} [{s['plist']}]: Daemon {status_agent} | Port: {status_port}")
-            
-    elif args.action == "restart":
-        print(f"=== 🔄 Перезапуск фонового демона {target_name or 'всех'} ===")
-        targets = [s for s in target_services if not target_name or target_name in s["id"] or target_name in s["plist"]]
-        if not targets:
-            print(f"  [!] Не найден сервис по фильтру '{args.target}'")
-            return
-        for s in targets:
-            plist_path = os.path.expanduser(f"~/Library/LaunchAgents/{s['plist']}.plist")
-            if os.path.exists(plist_path):
-                subprocess.run(["launchctl", "unload", plist_path], capture_output=True)
-                res = subprocess.run(["launchctl", "load", plist_path], capture_output=True)
-                if res.returncode == 0:
-                    print(f"  [OK] Демон {s['name']} успешно перезапущен через launchctl.")
-                else:
-                    print(f"  [!] Ошибка перезапуска {s['name']}: {res.stderr.strip()}")
-            else:
-                print(f"  [!] Plist-файл не найден: {plist_path}")
-    auto_log_telemetry(f"Daemon {args.action}", skill="sys.daemon")
-
-def cmd_islands(args: Any) -> None:
-    islands_data = [
-        {
-            "num": 1,
-            "name": "Universal Knowledge Base",
-            "path": "Clippings/CONTEXT.md",
-            "domain": "Клиппинг, Заметки, Саммари, Таксономия тегов",
-            "realm": "Shared Knowledge Base",
-            "paths": ["Clippings/", "Tags/", "CG_core/Статьи/"],
-            "scripts": ["and_os/bin/sys_cli.py find", "quick_knowledge_db.py"],
-            "daemons": ["None (File-based index)"],
-            "bridges": "Остров 2 (CG_core), Остров 3 (Ta-Bu), Остров 4 (Story)"
-        },
-        {
-            "num": 2,
-            "name": "Consulting & Media",
-            "path": "CG_core/CONTEXT.md",
-            "domain": "Консалтинг, CG/VFX Экспертиза, Фабрика контента, Школа Scream School",
-            "realm": "Author Workshop (CG_core/) ⟷ AI Analytics (Nero/cg_core/)",
-            "paths": ["CG_core/", "Industry/", "Nero/cg_core/"],
-            "scripts": ["cg_core.py", "cg-content-factory", "cg-core-consulting"],
-            "daemons": ["None (Event-triggered)"],
-            "bridges": "Остров 1 (Knowledge), Остров 3 (Ta-Bu), Остров 5 (Studio)"
-        },
-        {
-            "num": 3,
-            "name": "Startup Incubator",
-            "path": "Ta-Bu/CONTEXT.md",
-            "domain": "Стартапы, B2B SaaS, Бот-архитектура, Unit-экономика, Гранты ИРИ",
-            "realm": "Author Workshop (Ta-Bu/) ⟷ AI Analytics (Nero/ta_bu/)",
-            "paths": ["Ta-Bu/", "Nero/ta_bu/"],
-            "scripts": ["ta-bu-plan", "investor-outreach", "closed_loop.py"],
-            "daemons": ["None (Operational)"],
-            "bridges": "Остров 2 (CG_core), Остров 5 (Product), Остров 6 (Finance)"
-        },
-        {
-            "num": 4,
-            "name": "Narrative & Books",
-            "path": "Story/CONTEXT.md",
-            "domain": "Сценарии (Чудобус, Бар, Жесть), Книги, Сторителинг, Библии миров",
-            "realm": "Author Workshop (Story/, Book/) ⟷ AI Analytics (Nero/story/, Nero/book/)",
-            "paths": ["Story/", "Book/", "Nero/story/", "Nero/book/"],
-            "scripts": ["script_chunker.py", "story-dev", "book-hub"],
-            "daemons": ["None (Hermetic writing)"],
-            "bridges": "Остров 5 (Production previs), Остров 7 (ComfyUI / 3D)"
-        },
-        {
-            "num": 5,
-            "name": "Studio Production",
-            "path": "Product/CONTEXT.md",
-            "domain": "Студийное CG-производство, Studio, 15 департаментов, Ftrack, Weeek",
-            "realm": "Execution Workspace (Product/, Tasks/) ⟷ AI Analytics (Nero/work/)",
-            "paths": ["Product/", "Tasks/", "Studio/", "Nero/work/"],
-            "scripts": ["and_os/bin/sys_cli.py ftrack", "employee-hub", "task_aggregator.py"],
-            "daemons": ["ftrack_gantt (:8087, :8092 via LaunchAgents)"],
-            "bridges": "Остров 3 (Ta-Bu), Остров 4 (Story animatics), Остров 7 (Pulsar 3D)"
-        },
-        {
-            "num": 6,
-            "name": "Creator Profile & Clinical Health",
-            "path": "Nero/CONTEXT.md",
-            "domain": "Клиническое здоровье семьи (UC, биомаркеры), Half Ironman, Личные цели, Финансы",
-            "realm": "Sovereign Brain Realm (Nero/ - Single Source of Truth)",
-            "paths": ["Nero/profile/health/", "Nero/profile/sport/", "Nero/profile/finance/", "Nero/profile/goals/"],
-            "scripts": ["health-diagnostics-hub", "endurance-training-plan", "portfolio-summary"],
-            "daemons": ["None (Passive 7-day interval health guard)"],
-            "bridges": "Остров 8 (and_os Core Highways), Остров 5 (Energy & Production)"
-        },
-        {
-            "num": 7,
-            "name": "Pulsar 3D Tooling & Apps",
-            "path": "Nero/pulsar/INDEX.md",
-            "domain": "Внешние сервисы, Дашборды, Headless 3D Pipeline, Comfy-USD, Blender",
-            "realm": "External Execution Muscle (Pulsar Space / WORK/pulsar/)",
-            "paths": ["and_os/opt/apps/", os.path.expanduser("./pulsar/"), "Nero/pulsar/"],
-            "scripts": ["cg_core.py", "cg-pipeline", "server.py"],
-            "daemons": ["ftrack_gantt (:8087, :8092)", "comfyui (:8188)"],
-            "bridges": "Остров 4 (Story), Остров 5 (Studio assets), Остров 8 (Kernel Bus)"
-        },
-        {
-            "num": 8,
-            "name": "and_os Kernel, Terminal & System Compiler",
-            "path": "and_os/opt/terminal/CONTEXT.md",
-            "domain": "Суверенное ядро ОС, FHS дерево, CLI, компилятор, шина D-Bus, Web GUI (:8099)",
-            "realm": "Sovereign System Core (and_os/)",
-            "paths": ["and_os/bin/", "and_os/sbin/", "and_os/etc/", "and_os/lib/", "and_os/var/", "and_os/opt/terminal/"],
-            "scripts": ["and_os/bin/sys_cli.py", "sys_bus.py", "build_os.py", "context_router.py"],
-            "daemons": ["vfs_daemon.py", "sys_bus.py daemon"],
-            "bridges": "Сквозной контроль над всеми Островами (1-7), Аудит 25 векторов"
-        },
-        {
-            "num": 9,
-            "name": "Mobile App & Game Engineering (Xcode / iOS)",
-            "path": "Nero/xcode/CONTEXT.md",
-            "domain": "Нативные мобильные игры и приложения для Apple (iOS/macOS), Swift, SpriteKit, SwiftUI",
-            "realm": "External Code Muscle (WORK/xcode/) & Brain Spec (Nero/xcode/)",
-            "paths": ["Nero/xcode/", os.path.expanduser("./xcode/")],
-            "scripts": ["ios-game-builder (Skill)", "swift", "xcodebuild", "xcrun simctl"],
-            "daemons": ["Xcode Simulator (On-Demand)"],
-            "bridges": "Остров 1 (Clippings/ASO), Остров 3 (Ta-Bu/MVP), Остров 4 (Story/Narrative), Остров 6 (Nero/Dev Accounts), Остров 7 (Pulsar/Sprites & SFX)"
-        },
-    ]
-
-    selected_info = getattr(args, "info", None)
-    if selected_info:
-        matched = [isl for isl in islands_data if isl["num"] == selected_info]
-        if matched:
-            isl = matched[0]
-            full_p = os.path.join(VAULT_ROOT, isl["path"])
-            exists = "🟢 Активен" if os.path.exists(full_p) else "🔴 Отсутствует"
-            print(f"==================================================")
-            print(f"🏝️ ПАСПОРТ ОСТРОВА {isl['num']}: {isl['name']}")
-            print(f"==================================================")
-            print(f"  • Статус входа: {exists} ({isl['path']})")
-            print(f"  • Топологический Realm: {isl['realm']}")
-            print(f"  • Сфера ответственности: {isl['domain']}")
-            print(f"  • Связанные пути:")
-            for p in isl["paths"]:
-                print(f"      - {p}")
-            print(f"  • Ключевые скрипты и утилиты:")
-            for s in isl["scripts"]:
-                print(f"      - {s}")
-            print(f"  • Фоновые демоны / сервисы:")
-            for d in isl["daemons"]:
-                print(f"      - {d}")
-            print(f"  • Межостровные мосты: {isl['bridges']}")
-            print(f"==================================================")
-            auto_log_telemetry(f"Islands info #{selected_info}", skill="sys.islands")
-            return
-
-    print("=== 🏝️ Архитектура 9 Логических Островов AnD os v1.2.0 ===")
-    for isl in islands_data:
-        full_p = os.path.join(VAULT_ROOT, isl["path"])
-        exists = "🟢" if os.path.exists(full_p) else "🔴"
-        print(f"  {exists} Остров {isl['num']}: {isl['name']}")
-        print(f"     Файл: {isl['path']} | Realm: {isl['realm']}")
-        print(f"     Область: {isl['domain']}")
-    print("\n🌉 Связность: 100% Zero-Isolation — сквозные кросс-магистрали активны.")
-    print("💡 Для детального паспорта используй: sys_cli.py islands --info <1-9>")
-    auto_log_telemetry("Islands listing", skill="sys.islands")
-
-def cmd_backup(args: Any) -> None:
-    flags = []
-    if getattr(args, "status", False):
-        flags.append("--status")
-    res = run_script("backup_engine.py", flags)
-    print(res["stdout"])
-    if res["stderr"]:
-        print(res["stderr"], file=sys.stderr)
-    auto_log_telemetry(f"Vault backup ({'status' if getattr(args, 'status', False) else 'run'})", skill="sys.backup")
-
-def cmd_top(args: Any) -> None:
+def cmd_top(args: Any) -> int:
     res = run_script("system_dashboard.py", [])
     print(res["stdout"])
+    if res.get("stderr"):
+        print(res["stderr"], file=sys.stderr)
     auto_log_telemetry("System TUI top dashboard", skill="sys.top")
+    return res.get("returncode", 0)
 
-def cmd_terminal(args: Any) -> None:
-    term_dir = os.path.expanduser("./pulsar/AND_Terminal")
+def cmd_terminal(args: Any) -> int:
+    term_dir = os.path.join(PULSAR_ROOT, "AND_Terminal")
     server_script = os.path.join(term_dir, "server.py")
     if not os.path.exists(server_script):
         # Fallback to in-vault location
         server_script = os.path.join(VAULT_ROOT, "and_os/opt/terminal/server.py")
         if not os.path.exists(server_script):
-            print(f"[!] Файл {server_script} не найден.")
-            return
+            print(f"[!] Файл {server_script} не найден.", file=sys.stderr)
+            auto_log_telemetry("AND_Terminal Web Console launch FAILED (missing server)", skill="sys.terminal")
+            return 1
 
     # Check if already running on port 8099
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -814,8 +497,9 @@ def cmd_terminal(args: Any) -> None:
         subprocess.Popen([sys.executable, server_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
 
-    subprocess.run(["open", "http://127.0.0.1:8099"])
+    open_res = subprocess.run([_require_binary("open"), "http://127.0.0.1:8099"])
     auto_log_telemetry("AND_Terminal Web Console launch", skill="sys.terminal")
+    return open_res.returncode
 
 def cmd_vault(args: Any) -> None:
     """Шлюз безопасного взаимодействия с заметками Obsidian через mcp_vault_guard (Subsystem Delegation)."""
@@ -829,68 +513,22 @@ def cmd_vault(args: Any) -> None:
         print("Error: vault subsystem failed to load", file=sys.stderr)
         sys.exit(1)
 
-def cmd_event(args: Any) -> None:
-    flags = [args.action]
-    if args.action == "emit":
-        flags.extend(["--type", args.type])
-        if args.payload:
-            flags.extend(["--payload", args.payload])
-        if args.source:
-            flags.extend(["--source", args.source])
-    elif args.action == "list":
-        if args.count:
-            flags.extend(["-n", str(args.count)])
-        if args.json:
-            flags.append("--json")
-    res = run_script("sys_bus.py", flags)
-    print(res.get("stdout", ""))
-    if res.get("stderr"):
-        print(res["stderr"], file=sys.stderr)
-    auto_log_telemetry(f"Event bus: {args.action}", skill="sys.event")
-
-def cmd_toolchain(args: Any) -> None:
-    """Управление и аудит соответствия тулчейна (Rule #68)."""
-    from and_os.lib.core.toolchain import ToolchainManager
-    tm = ToolchainManager()
-    
-    if args.action == "status":
-        print(tm.format_status_report())
-    elif args.action == "check":
-        res = tm.check_parity()
-        if res["passed"]:
-            print("🟢 Toolchain Parity: PASS (All runtimes match golden stack)")
-            sys.exit(0)
-        else:
-            print("🔴 Toolchain Parity: FAIL")
-            for err in res["errors"]:
-                print(f"  - {err}")
-            sys.exit(1)
-    elif args.action == "sync":
-        print("🔄 Синхронизация зависимостей канонического окружения and_os/.venv через uv...")
-        lock_file = os.path.join(VAULT_ROOT, "and_os/etc/requirements.lock")
-        venv_py = os.path.join(VAULT_ROOT, "and_os/.venv/bin/python")
-        if not os.path.exists(lock_file):
-            print("❌ requirements.lock не найден. Запустите компиляцию.")
-            sys.exit(1)
-        res = subprocess.run(["uv", "pip", "sync", lock_file, "--python", venv_py], capture_output=True, text=True)
-        if res.returncode == 0:
-            print("✅ Зависимости and_os/.venv успешно синхронизированы.")
-            print(res.stdout)
-        else:
-            print(f"❌ Ошибка синхронизации: {res.stderr}")
-            sys.exit(1)
-    auto_log_telemetry(f"Toolchain: {args.action}", skill="sys.toolchain")
-
 def main() -> None:
     try:
         from and_os.lib.core.root_config import get_system_version
         current_ver = get_system_version(VAULT_ROOT)
-    except Exception:
-        current_ver = "1.2.0"
+    except Exception as err:
+        # S-15 (26.11): announced fallback — a broken root_config must not
+        # masquerade as a healthy version without operator signal.
+        sys.stderr.write(f"[sys_cli:main] Notice: using fallback version ({err})\n")
+        current_ver = "1.7.0"
 
     # UNIX Git-Style Fast-Path: If invoking a mapped subsystem command with --help or arguments,
     # register ONLY that targeted subsystem's parsers to bypass 59k function calls in monolithic argparse.
-    if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+    # SYS_CLI_FORCE_FALLBACK=1 (test hook, 25.11 S-14): skip the fast path so
+    # the monolithic fallback behavior of fast-path-only commands is testable.
+    if (os.getenv("SYS_CLI_FORCE_FALLBACK") != "1"
+            and len(sys.argv) > 1 and not sys.argv[1].startswith("-")):
         first_cmd = sys.argv[1]
         try:
             from and_os.bin.cli_subsystems import get_subsystem
@@ -907,7 +545,15 @@ def main() -> None:
                     f_args, f_unknown = fast_p.parse_known_args()
                     if getattr(f_args, "command", None) == first_cmd:
                         if hasattr(f_args, "extra_args") and f_unknown:
+                            # passthrough subsystems own their trailing args
                             f_args.extra_args.extend(f_unknown)
+                            f_unknown = []
+                        # S-01 (25.11): unknown flags are a hard error, never
+                        # a silent drop — the fast path swallowed them while
+                        # the fallback parser below now refuses them (the
+                        # `vacuum --dry-runn` = real-deletion vector).
+                        if f_unknown:
+                            fast_p.error(f"unknown arguments: {' '.join(f_unknown)}")
                         ret = sub_cls.execute(f_args)
                         sys.exit(ret if isinstance(ret, int) else 0)
                 except SystemExit as se:
@@ -985,14 +631,9 @@ def main() -> None:
     p_sb.add_argument("--json", action="store_true", help="Вывод в JSON")
     p_sb.add_argument("--out", help="Сохранить Библию в Markdown-файл")
 
-    # Hybrid Animatic Director
-    p_anim = subparsers.add_parser("animatic", help="Генерация анимитика и шотного таймлайна по сценарным битам")
-    p_anim.add_argument("title", help="Название проекта или эпизода")
-    p_anim.add_argument("--framework", choices=["comfyui", "blender", "hybrid"], default="hybrid", help="Целевой фреймворк исполнения (Target Framework Gate)")
-    p_anim.add_argument("--beats", help="JSON строка или путь к файлу с битами")
-    p_anim.add_argument("--comfy-export", action="store_true", help="Экспорт воркфлоу в Comfy Desktop")
-    p_anim.add_argument("--json", action="store_true", help="Вывод в JSON")
-    p_anim.add_argument("--out", help="Сохранить таймлайн в Markdown-файл")
+    # Hybrid Animatic Director — the parser lives in cli_subsystems/sys_media.py
+    # (MediaSubsystem, the SSoT since the 23.11 F-19 dedupe; the legacy copy
+    # here was unreachable dead code and was removed per the operator's instruction)
 
     # Hybrid ComfyUI Render
     p_hr = subparsers.add_parser("hybrid-render", help="3D-to-AI стилизация через Multi-ControlNet ComfyUI")
@@ -1016,7 +657,6 @@ def main() -> None:
     p_montage = subparsers.add_parser("montage", help="Генеративный видеомонтаж и оркестрация таймлайнов (Montage Hub)")
     p_montage.add_argument("montage_sub", nargs="?", default="info", choices=["info", "render", "pace", "ffmpeg"], help="Подкоманда montage_cli")
     p_montage.add_argument("extra_args", nargs=argparse.REMAINDER, help="Дополнительные флаги подкоманды")
-    p_montage.set_defaults(func=cmd_montage)
 
     p_conf = subparsers.add_parser("conform", help="Конформ монтажного таймлайна (OpenTimelineIO / EDL / XML)")
     p_conf.add_argument("sequence", help="Имя или ID секвенции (e.g. Mars_Sq01)")
@@ -1079,13 +719,12 @@ def main() -> None:
     p_init.add_argument("--json", action="store_true", help="Вывод в JSON")
 
     # Audit
-    p_audit = subparsers.add_parser("audit", help="Запуск 16-векторного аудита системы AnD os v1.2.0")
+    p_audit = subparsers.add_parser("audit", help="Запуск векторного аудита системы AnD os v1.7.0")
     audit_mode = p_audit.add_mutually_exclusive_group()
     audit_mode.add_argument("--fix", action="store_true", help="Автоматически исправить дефекты")
     audit_mode.add_argument("--read-only", action="store_true", help="Проверка без телеметрии, кэша и байткода")
     p_audit.add_argument("--compact", "-c", action="store_true", help="Токеноэффективная экспресс-сводка (1 строка для LLM)")
     p_audit.add_argument("--json", action="store_true", help="Вывод в JSON")
-    p_audit.add_argument("--deep", action="store_true", help="Глубокая развернутая проверка")
 
     # Sync
     p_sync = subparsers.add_parser("sync", help="Интегралити карт CONTEXT.md и 4 фоновых синка (state, taskdb, blueprint, toolchain). БД-индекс CONTEXT.md — подкоманда `context`")
@@ -1114,6 +753,9 @@ def main() -> None:
     p_task.add_argument("--index", action="store_true", help="Индексация всех задач Vault")
     p_task.add_argument("--query", action="store_true", help="Вывод незавершенных задач")
     p_task.add_argument("--domain", type=str, help="Фильтр по домену")
+    # S-02 (25.11): cmd_taskdb reads args.canvas — the parser never declared
+    # it, so bare `taskdb` crashed with a guaranteed AttributeError.
+    p_task.add_argument("--canvas", action="store_true", help="Построение канваса задач")
 
     # Plan
     p_plan = subparsers.add_parser("plan", help="Генерация карты процессов Post-Prompt Execution DAG")
@@ -1123,6 +765,33 @@ def main() -> None:
     # Closed Loop (Autonomous Hermetic Pipeline)
     p_cl = subparsers.add_parser("closed-loop", help="Автономный закрытый контур регистрации артефактов (closed_loop.py)")
     p_cl.add_argument("cl_args", nargs=argparse.REMAINDER, help="Аргументы для closed_loop.py")
+
+    # Task Verify (R3 executable done, 22.11)
+    p_tv = subparsers.add_parser("taskverify", help="R3 executable done: verify_cmd контракты задач (register/run/wip/status)")
+    p_tv.add_argument("tv_args", nargs=argparse.REMAINDER, help="Аргументы для task_verify_cli.py")
+
+    # Memory Effectiveness (R1, 22.11)
+    p_mem = subparsers.add_parser("memory", help="Эффективность памяти (R1): canary store-to-retrieve тест")
+    p_mem.add_argument("memory_verb", choices=["canary"], help="canary - детерминированный канареечный прогон (store -> find -> assert -> cleanup)")
+    p_mem.add_argument("--keep", action="store_true", help="Не убирать артефакты (только для отладки)")
+
+    # Memory Dream (R6, 22.11): declared daemon-writer, nightly consolidator
+    p_dream = subparsers.add_parser("dream", help="R6 dream: детерминированный консолидатор памяти (4 фазы, dry-run по умолчанию)")
+    p_dream.add_argument("--apply", action="store_true", help="Write-режим (по умолчанию dry-run: мутаций нет)")
+    p_dream.add_argument("--domain", default=None, help="Ограничить cap одной категорией")
+    p_dream.add_argument("--cap", type=int, default=200, help="Макс. записей индекса на домен (по умолчанию 200)")
+
+    # Router ROI (T2): routing quality measurement
+    p_route = subparsers.add_parser("routing", help="T2 router ROI: логирование решений маршрутизации и 31-дневный routing-quality отчёт")
+    p_route_sub = p_route.add_subparsers(dest="routing_action", required=True)
+    p_route_log = p_route_sub.add_parser("log", help="Записать одно решение маршрутизации")
+    p_route_log.add_argument("--skill", required=True, help="Маршрутизированный скилл")
+    p_route_log.add_argument("--outcome", choices=["success", "redone", "misroute"], required=True, help="Исход: success=решило задачу, redone=переделка, misroute=не тот скилл")
+    p_route_log.add_argument("--note", default="", help="Краткий контекст (<=200 символов)")
+    p_route_log.add_argument("--session", default=None, help="Session id (хранятся последние 8 символов)")
+    p_route_rep = p_route_sub.add_parser("report", help="Routing-quality отчёт (31 день по умолчанию)")
+    p_route_rep.add_argument("--days", type=int, default=31, help="Окно отчёта в днях")
+    p_route_rep.add_argument("--json", action="store_true", help="Машинночитаемый вывод")
 
     # Pack (Context Bundler & Code AST Shrinker)
     p_pack = subparsers.add_parser("pack", help="Сжатый пакет контекста домена или сжатие кода AST (Think in Code / Правило №16)")
@@ -1150,9 +819,10 @@ def main() -> None:
 
     # Daemon (macOS LaunchAgents & Pulsar Port Guard)
     p_daemon = subparsers.add_parser("daemon", help="Управление фоновыми демонами macOS и сервисами Pulsar (Правило №28)")
-    p_daemon.add_argument("action", choices=["status", "restart"], help="Действие над демонами")
+    p_daemon.add_argument("action", choices=["status", "restart", "trigger"], help="Действие над демонами (trigger = ручной запуск on-demand сервиса)")
     p_daemon.add_argument("pos_target", nargs="?", default="", help="Имя сервиса (позиционный аргумент)")
     p_daemon.add_argument("--target", type=str, default="", help="Имя сервиса (флаг)")
+    p_daemon.add_argument("--timeout", type=float, default=600.0, help="Максимальное ожидание завершения trigger-запуска, сек (default 600)")
 
     # Islands (9 Logical Islands Archipelago & Deep Info)
     p_islands = subparsers.add_parser("islands", help="Сводка 9 логических островов и детальный паспорт (--info <1-9>)")
@@ -1221,6 +891,9 @@ def main() -> None:
     p_reg_mod.add_argument("--name", required=True, help="Имя модуля (snake_case)")
     p_reg_mod.add_argument("--src", required=True, help="Путь к исходному скрипту .py")
     p_reg_mod.add_argument("--role", required=True, help="Роль модуля в пайплайне")
+    # S-02 (25.11): the cmd code reads args.commands — undeclared, every
+    # register-module call crashed with AttributeError.
+    p_reg_mod.add_argument("--commands", default=None, help="CLI-команды модуля через запятую")
 
     p_reg_know = subparsers.add_parser("register-knowledge", help="Сквозная регистрация нового знания со связью с Островами, CONTEXT и поиском")
     p_reg_know.add_argument("--title", required=True, help="Название книги/статьи")
@@ -1238,7 +911,7 @@ def main() -> None:
 
     # Clinical Health Registration
     p_reg_hlth = subparsers.add_parser("register-health", help="Сквозная регистрация медицинского факта (анализ/прием) в тайм-серию и подостров")
-    p_reg_hlth.add_argument("--patient", required=True, choices=["andrey", "misha", "yulia", "pavel", "mom"], help="ID пациента")
+    p_reg_hlth.add_argument("--patient", required=True, choices=["operator", "the patient", "yulia", "pavel", "mom"], help="ID пациента")
     p_reg_hlth.add_argument("--type", choices=["fact", "consultation"], default="fact", help="Тип записи (fact или consultation)")
     p_reg_hlth.add_argument("--date", required=True, help="Дата (YYYY-MM-DD)")
     p_reg_hlth.add_argument("--name", required=True, help="Название маркера или диагноза")
@@ -1297,7 +970,7 @@ def main() -> None:
     p_vfs.add_argument("--status", action="store_true", help="Статус VFS и фонового демона")
     p_vfs.add_argument("--pulsar", action="store_true", help="Матрица сервисов и модулей Pulsar Space")
     p_vfs.add_argument("--find", type=str, help="Мгновенный поиск файлов по SQLite индексу")
-    p_vfs.add_argument("--island", type=str, help="Фильтр по острову (1-8)")
+    p_vfs.add_argument("--island", type=str, help="Фильтр по острову (1-9)")
     p_vfs.add_argument("--ext", type=str, help="Фильтр по расширению файла")
     p_vfs.add_argument("--sync", action="store_true", help="Полная синхронизация VFS индекса")
     p_vfs.add_argument("--start", action="store_true", help="Запуск фонового демона VFS")
@@ -1309,7 +982,7 @@ def main() -> None:
     p_telemetry_sync.add_argument("--json", action="store_true", help="Вывод в формате JSON")
     # Health Intelligence Master Orchestrator
     p_health = subparsers.add_parser("health", help="Единый кросс-синтез контура здоровья (клиника + анализы + telemetry_sync + InBody)")
-    p_health.add_argument("--patient", choices=["andrey", "misha", "yulia", "pavel", "mom"], help="ID пациента для сжатой клинической сводки")
+    p_health.add_argument("--patient", choices=["operator", "the patient", "yulia", "pavel", "mom"], help="ID пациента для сжатой клинической сводки")
     p_health.add_argument("--summary", action="store_true", help="Сжатый токено-эффективный отчет по пациенту (50 токенов)")
     p_health.add_argument("--check", action="store_true", help="Проверка целостности базы и изоляции подостровов")
     p_health.add_argument("--json", action="store_true", help="Вывод в формате JSON")
@@ -1492,6 +1165,11 @@ def main() -> None:
     p_dplan.add_argument("action", nargs="?", default="status", choices=["new", "check", "status"], help="Действие: new, check, status")
     p_dplan.add_argument("task_id", nargs="?", help="Идентификатор задачи")
     p_dplan.add_argument("--phases", "-p", default="", help="Фазы через запятую (для new)")
+    # S-02 (25.11): the cmd code reads args.desc / args.done — neither was
+    # declared, so `dag-plan new ... --desc` and `dag-plan check --done`
+    # (both operator-workflow commands) crashed with AttributeError.
+    p_dplan.add_argument("--desc", default="", help="Описание задачи (для new)")
+    p_dplan.add_argument("--done", action="store_true", help="Контроль критериев готовности (для check)")
     # Reverse-Engineering Engine Dispatcher (REA)
     p_rev = subparsers.add_parser("reverse", help="Диспетчер декомпиляции и статического анализа бинарников и приложений (REA)")
     p_rev.add_argument("subaction", choices=["status", "analyze", "inspect", "search", "decompile", "check-update"], help="Команда: status, analyze, inspect, search, decompile, check-update")
@@ -1503,8 +1181,8 @@ def main() -> None:
     p_rev.add_argument("--json", action="store_true", help="Вывод в JSON")
 
     # Multi-Contour Vacancy & Market Radar
-    p_vac = subparsers.add_parser("vacancy", help="Многоконтурный радар вакансий и B2B-лидов (andrey, tabu, yulia)")
-    p_vac.add_argument("--contour", "-c", choices=["andrey", "tabu", "yulia"], required=True, help="Целевой контур")
+    p_vac = subparsers.add_parser("vacancy", help="Многоконтурный радар вакансий и B2B-лидов (operator, tabu, yulia)")
+    p_vac.add_argument("--contour", "-c", choices=["operator", "tabu", "yulia"], required=True, help="Целевой контур")
     p_vac.add_argument("--confirm", action="store_true", help="Подтверждение фактического сетевого поиска")
     p_vac.add_argument("--dry-run", action="store_true", help="Запуск скоринга без записи карточек")
 
@@ -1517,41 +1195,26 @@ def main() -> None:
 
     args, unknown = parser.parse_known_args()
     if hasattr(args, "extra_args") and unknown:
+        # passthrough commands (houdini & co.) own their trailing args
         args.extra_args.extend(unknown)
+        unknown = []
+    # S-01 (25.11): an unknown flag is a hard error, never a silent drop —
+    # `vacuum --dry-runn` used to drop the SAFETY flag and run the real
+    # deletion, exit 0. parser.error exits 2 with usage + the flag named.
+    if unknown:
+        parser.error(f"unknown arguments: {' '.join(unknown)}")
 
 
 
 
 
-    if args.command == "telemetry_sync":
-        flags = []
-        if args.mock:
-            flags.append("--mock")
-        if args.json:
-            flags.append("--json")
-        res = run_script("telemetry_sync_deep_sync.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("telemetry_sync weekly deep sync", skill="sys.telemetry_sync")
-    elif args.command == "health":
-        flags = []
-        if getattr(args, "check", False):
-            res = run_script("health_bridge.py", ["check"])
-        elif getattr(args, "summary", False) or getattr(args, "patient", None):
-            pid = args.patient or "andrey"
-            bridge_flags = ["summary", "--patient", pid]
-            if args.json:
-                bridge_flags.append("--json")
-            res = run_script("health_bridge.py", bridge_flags)
-        else:
-            if args.json:
-                flags.append("--json")
-            res = run_script("health_orchestrator_engine.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("Health command execution", skill="sys.health")
+    if args.command in ("telemetry_sync", "health", "finance", "tasks", "vfs"):
+        # S-12 (26.11): flag-building and execution live ONLY in
+        # ServicesSubsystem — the monolith delegates (single source; both
+        # dispatch paths observe identical behavior and exit codes).
+        from and_os.bin.cli_subsystems import get_subsystem
+        sub = get_subsystem(args.command)
+        sys.exit(sub.execute(args) if sub else 1)
     elif args.command in ("find", "dep", "doc"):
         from and_os.bin.cli_subsystems import get_subsystem
         sub = get_subsystem(args.command)
@@ -1582,12 +1245,36 @@ def main() -> None:
         sys.exit(ret)
     elif args.command == "trash":
         target_path = os.path.abspath(args.target) if os.path.isabs(args.target) else os.path.join(VAULT_ROOT, args.target)
+        # S-11 (25.11): vault containment — the trash channel is the
+        # Vault's; relocating an out-of-Vault file through it is an
+        # injection surface (prompt-injection -> trash /sensitive -> the
+        # file leaves its protected zone).
+        if os.path.commonpath([VAULT_ROOT, target_path]) != VAULT_ROOT:
+            print(f"❌ Trash: источник вне Vault отклонён: {args.target}", file=sys.stderr)
+            sys.exit(1)
         if not os.path.exists(target_path):
             print(f"❌ Файл не найден: {args.target}", file=sys.stderr)
+            sys.exit(1)
+        # S-05c (26.11, core audit s2): file-only channel. S-11 closed
+        # out-of-Vault injection and overwrite, but directories were still
+        # accepted — `trash <dir>` relocated a whole zone into .trash
+        # (reproduced 26.11). A directory, the Vault root, or .trash itself
+        # is refused loud; only a regular file may be trashed.
+        if not os.path.isfile(target_path):
+            print(f"❌ Trash: канал принимает только файлы, директории отклонены: "
+                  f"{args.target} — перемещение каталогов/зон через trash запрещено.",
+                  file=sys.stderr)
             sys.exit(1)
         trash_dir = os.path.join(VAULT_ROOT, ".trash")
         os.makedirs(trash_dir, exist_ok=True)
         dst = os.path.join(trash_dir, os.path.basename(target_path))
+        # S-11 (25.11): no silent overwrite — a basename collision used to
+        # os.rename() over the first trashed copy (data loss inside the
+        # 'safe' channel). A collision is a loud refusal, not a rename.
+        if os.path.exists(dst):
+            print(f"❌ Trash: в корзине уже есть файл с таким именем: {os.path.relpath(dst, VAULT_ROOT)} — "
+                  f"перенесите его в архив, перезапись запрещена.", file=sys.stderr)
+            sys.exit(1)
         import shutil
         shutil.move(target_path, dst)
         print(f"🗑️ Файл перемещен в безопасную корзину: {os.path.relpath(dst, VAULT_ROOT)}")
@@ -1646,13 +1333,16 @@ def main() -> None:
         br_mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(br_mod)
 
+        rc = 0
         if args.verify:
             res = br_mod.verify_file_compilation(args.verify)
             print(f"🔧 [BuildResolver] Проверка компиляции: {args.verify}")
             print(f"   • Тип: {res.get('type')}")
             print(f"   • Статус: {'🟢 ВАЛИДЕН' if res.get('valid') else '🔴 ОШИБКА'}")
             if res.get("error"):
-                print(f"   • Ошибка: {res['error']}")
+                print(f"   • Ошибка: {res['error']}", file=sys.stderr)
+            # S-05b (26.11): an invalid file is a FAILED check, not a success.
+            rc = 0 if res.get("valid") else 1
         elif args.file and args.old and args.new:
             res = br_mod.apply_minimal_fix(args.file, args.old, args.new)
             print(f"🔧 [BuildResolver] Применение Minimal Diff к: {args.file}")
@@ -1662,9 +1352,12 @@ def main() -> None:
                 print(f"   • Компиляция подтверждена: 🟢 ДА")
             if res.get("message"):
                 print(f"   • Инфо: {res['message']}")
+            rc = 0 if res.get("status") == "ok" else 1
         else:
-            print("Использование: sys_cli.py build-fix --verify <file> ИЛИ --file <file> --old <old> --new <new>")
+            print("Использование: sys_cli.py build-fix --verify <file> ИЛИ --file <file> --old <old> --new <new>", file=sys.stderr)
+            rc = 1
         auto_log_telemetry("Build error resolver", skill="sys.build-fix")
+        sys.exit(rc)
     elif args.command == "video-harness":
         import importlib.util
         vh_path = os.path.join(AI_SCRIPT_DIR, "video_harness.py")
@@ -1672,6 +1365,7 @@ def main() -> None:
         vh_mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(vh_mod)
 
+        rc = 0
         if args.check:
             pb = args.check[0]
             dp = args.check[1] if len(args.check) > 1 else None
@@ -1681,10 +1375,14 @@ def main() -> None:
             for c in res.get("checks", []):
                 print(f"   • [OK] {c}")
             for err in res.get("errors", []):
-                print(f"   • [FAIL] {err}")
+                print(f"   • [FAIL] {err}", file=sys.stderr)
+            # S-05b (26.11): REJECTED is a failure signal, not a green run.
+            rc = 0 if res.get("passed") else 1
         else:
-            print("Использование: sys_cli.py video-harness --check <playblast.mp4> [depth.mp4]")
+            print("Использование: sys_cli.py video-harness --check <playblast.mp4> [depth.mp4]", file=sys.stderr)
+            rc = 1
         auto_log_telemetry("Video pass harness audit", skill="sys.video-harness")
+        sys.exit(rc)
     elif args.command == "skeleton":
         import importlib.util
         sk_path = os.path.join(AI_SCRIPT_DIR, "project_skeleton.py")
@@ -1736,8 +1434,8 @@ def main() -> None:
         import json as _json
         GATE_ISLANDS = ("Nero", "Product", "Story", "Ta-Bu", "Book",
                         "Clippings", "Industry", "Tasks", "Studio")
-        oc_global = os.path.expanduser("~/.config/opencode/opencode.json")
-        oc_home = os.path.expanduser("~/.opencode/opencode.json")
+        oc_global = OPENCODE_GLOBAL_CONFIG
+        oc_home = OPENCODE_HOME_CONFIG
 
         def _gate_rules(path):
             """Return (island_ask_count, deny_count, error_or_None)."""
@@ -1780,7 +1478,7 @@ def main() -> None:
 
         # Legacy Gemini PreToolUse hook: retired for OpenCode (21.11),
         # reported as-is for the record (no false green either way).
-        gemini_hooks = os.path.expanduser("~/.gemini/config/hooks.json")
+        gemini_hooks = os.path.join(GEMINI_CONFIG_DIR, "hooks.json")
         gemini_state = "🔴 MISSING (file absent)"
         gh = None
         try:
@@ -1804,7 +1502,7 @@ def main() -> None:
         sg_ok = os.path.exists(session_gate) and os.access(session_gate, os.X_OK)
 
         print("┌─────────────────────────────────────────────────────────────┐")
-        print("│  ⚡ AnD os v1.2.0 Hardware Lifecycle Hooks Status          │")
+        print("│  ⚡ AnD os v1.7.0 Hardware Lifecycle Hooks Status          │")
         print("├─────────────────────────────────────────────────────────────┤")
         print(f"│  1. OpenCode native gate (Rule #19)")
         print(f"│     • Status          : {'🟢 ACTIVE' if gate_active else '🔴 INACTIVE'}")
@@ -1844,12 +1542,9 @@ def main() -> None:
             flags.extend(["--cmd", args.cmd])
         if args.json:
             flags.append("--json")
-        res = run_script("artifact_capture.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("Failure artifact capture", skill="sys.capture")
-        sys.exit(res.get("returncode", 0))
+        sys.exit(run_child("artifact_capture.py", flags,
+                           telemetry_task="Failure artifact capture",
+                           telemetry_skill="sys.capture"))
     elif args.command == "dag-plan":
         flags = [args.action]
         if args.task_id:
@@ -1861,12 +1556,9 @@ def main() -> None:
                 flags.extend(["--desc", args.desc])
         elif args.action == "check" and args.done:
             flags.append("--done")
-        res = run_script("dag_planner.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"DAG planner {args.action}", skill="sys.dag-plan")
-        sys.exit(res.get("returncode", 0))
+        sys.exit(run_child("dag_planner.py", flags,
+                           telemetry_task=f"DAG planner {args.action}",
+                           telemetry_skill="sys.dag-plan"))
     elif args.command == "register-skill":
 
 
@@ -1875,20 +1567,16 @@ def main() -> None:
         flags = ["new-skill", "--name", args.name, "--desc", args.desc, "--domain", args.domain]
         if args.tags:
             flags.extend(["--tags", args.tags])
-        res = run_script("register_component.py", flags)
-        print(res.get("stdout", ""))
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Register skill: {args.name}", skill="sys.register")
+        sys.exit(run_child("register_component.py", flags,
+                           telemetry_task=f"Register skill: {args.name}",
+                           telemetry_skill="sys.register"))
     elif args.command == "register-module":
         flags = ["new-module", "--hub", args.hub, "--name", args.name, "--src", args.src, "--role", args.role]
         if args.commands:
             flags.extend(["--commands", args.commands])
-        res = run_script("register_component.py", flags)
-        print(res.get("stdout", ""))
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Register module: {args.name} -> {args.hub}", skill="sys.register")
+        sys.exit(run_child("register_component.py", flags,
+                           telemetry_task=f"Register module: {args.name} -> {args.hub}",
+                           telemetry_skill="sys.register"))
     elif args.command == "register-knowledge":
         cl_args = ["register-knowledge", "--title", args.title]
         if args.author:
@@ -1913,11 +1601,9 @@ def main() -> None:
             cl_args.extend(["--content", args.content])
         if args.checklist:
             cl_args.extend(["--checklist", args.checklist])
-        res = run_script("closed_loop.py", cl_args)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Register knowledge: {args.title}", skill="sys.register_knowledge")
+        sys.exit(run_child("closed_loop.py", cl_args,
+                           telemetry_task=f"Register knowledge: {args.title}",
+                           telemetry_skill="sys.register_knowledge"))
     elif args.command == "register-health":
         cl_args = [
             "register-health",
@@ -1946,11 +1632,9 @@ def main() -> None:
             cl_args.extend(["--recommendations", args.recommendations])
         if args.source:
             cl_args.extend(["--source", args.source])
-        res = run_script("closed_loop.py", cl_args)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Register health: {args.patient} | {args.name}", skill="sys.register_health")
+        sys.exit(run_child("closed_loop.py", cl_args,
+                           telemetry_task=f"Register health: {args.patient} | {args.name}",
+                           telemetry_skill="sys.register_health"))
     elif args.command == "register-finance":
         cl_args = [
             "register-finance",
@@ -1974,26 +1658,9 @@ def main() -> None:
             cl_args.extend(["--note", args.note])
         if args.source:
             cl_args.extend(["--source", args.source])
-        res = run_script("closed_loop.py", cl_args)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Register finance: {args.account} [{args.type}]", skill="sys.register_finance")
-    elif args.command == "finance":
-        flags = []
-        if getattr(args, "check", False):
-            flags.append("check")
-        else:
-            flags.append("summary")
-            if getattr(args, "broker", None):
-                flags.extend(["--broker", args.broker])
-            if args.json:
-                flags.append("--json")
-        res = run_script("finance_bridge.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("Finance summary check", skill="sys.finance")
+        sys.exit(run_child("closed_loop.py", cl_args,
+                           telemetry_task=f"Register finance: {args.account} [{args.type}]",
+                           telemetry_skill="sys.register_finance"))
     elif args.command == "register-task":
         cl_args = [
             "register-task",
@@ -2008,81 +1675,62 @@ def main() -> None:
             cl_args.extend(["--due", args.due])
         if args.section:
             cl_args.extend(["--section", args.section])
-        res = run_script("closed_loop.py", cl_args)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Register task: [{args.project}] {args.title}", skill="sys.register_task")
-    elif args.command == "tasks":
-        flags = []
-        if getattr(args, "check", False):
-            flags.append("check")
-        elif getattr(args, "complete", ""):
-            flags.extend(["complete", args.complete])
-            if getattr(args, "project", None):
-                flags.extend(["--project", args.project])
-        else:
-            flags.append("pulse")
-            if getattr(args, "project", None):
-                flags.extend(["--project", args.project])
-            if args.json:
-                flags.append("--json")
-        res = run_script("tasks_bridge.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Tasks pulse check ({getattr(args, 'project', 'all')})", skill="sys.tasks")
-    elif args.command == "vfs":
-        flags = []
-        if getattr(args, "status", False):
-            flags.append("--status")
-        elif getattr(args, "pulsar", False):
-            flags.append("--pulsar")
-        elif getattr(args, "find", None):
-            flags.extend(["--find", args.find])
-            if getattr(args, "island", None):
-                flags.extend(["--island", args.island])
-            if getattr(args, "ext", None):
-                flags.extend(["--ext", args.ext])
-        elif getattr(args, "sync", False):
-            flags.append("--sync")
-        elif getattr(args, "start", False):
-            flags.append("--start")
-        elif getattr(args, "stop", False):
-            flags.append("--stop")
-        else:
-            flags.append("--status")
-        res = run_script("vfs_bridge.py", flags)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("VFS command execution", skill="sys.vfs")
-    elif args.command == "dev-flow":
-        res = run_script("dev_flow.py", args.dev_args)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("dev-flow execution", skill="dev-flow")
+        sys.exit(run_child("closed_loop.py", cl_args,
+                           telemetry_task=f"Register task: [{args.project}] {args.title}",
+                           telemetry_skill="sys.register_task"))
     elif args.command == "closed-loop":
-        res = run_script("closed_loop.py", args.cl_args)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("closed-loop execution", skill="sys.closed_loop")
+        sys.exit(run_child("closed_loop.py", args.cl_args,
+                           telemetry_task="closed-loop execution",
+                           telemetry_skill="sys.closed_loop"))
+    elif args.command == "taskverify":
+        sys.exit(run_child("task_verify_cli.py", args.tv_args,
+                           telemetry_task="R3 task verify contract operation",
+                           telemetry_skill="sys.taskverify"))
+    elif args.command == "memory":
+        if args.memory_verb == "canary":
+            from and_os.bin.memory_canary import run_memory_canary
+            canary = run_memory_canary(keep=getattr(args, "keep", False))
+            print(json.dumps(canary, ensure_ascii=False, indent=2))
+            auto_log_telemetry(f"Memory canary: {canary['status']} (rank={canary.get('rank')})",
+                               skill="sys.memory")
+            sys.exit(0 if canary["status"] == "pass" else 1)
+    elif args.command == "dream":
+        from and_os.bin.memory_dream import run_dream
+        dream = run_dream(apply=getattr(args, "apply", False),
+                          domain=getattr(args, "domain", None),
+                          cap=getattr(args, "cap", 200))
+        print(json.dumps(dream, ensure_ascii=False, indent=2))
+        auto_log_telemetry(
+            f"Memory dream ({dream['mode']}): {dream['status']} "
+            f"(merged={dream['consolidate']['removed_entries']}, "
+            f"evicted={dream['prune']['evicted']})",
+            skill="sys.dream")
+        sys.exit(0 if dream["status"] == "ok" else 1)
+    elif args.command == "routing":
+        from and_os.bin.routing_roi import log_decision, report as routing_report
+        if args.routing_action == "log":
+            row = log_decision(args.skill, args.outcome, args.note, args.session)
+            print(json.dumps(row, ensure_ascii=False))
+        else:
+            print(json.dumps(routing_report(args.days), ensure_ascii=False, indent=2))
     elif args.command == "app":
-        cmd_app(args)
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_app  # S-12 (26.11)
+        sys.exit(cmd_app(args))
     elif args.command == "pack":
         from and_os.bin.cli_subsystems import get_subsystem
         sub = get_subsystem("pack")
         ret = sub.execute(args) if sub else 1
         sys.exit(ret)
     elif args.command == "skills":
-        cmd_skills(args)
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_skills  # S-12 (26.11)
+        sys.exit(cmd_skills(args))
     elif args.command == "skill":
-        cmd_skill(args)
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_skill  # S-12 (26.11)
+        sys.exit(cmd_skill(args))
     elif args.command == "daemon":
-        cmd_daemon(args)
+        sys.exit(cmd_daemon(args))
     elif args.command == "islands":
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_islands  # S-12 (26.11)
         cmd_islands(args)
     elif args.command in ("status", "boot", "proc", "snapshot", "notify", "env", "vacuum"):
         from and_os.bin.cli_subsystems import get_subsystem
@@ -2101,26 +1749,28 @@ def main() -> None:
         if ret != 0:
             sys.exit(ret)
     elif args.command == "top":
-        cmd_top(args)
+        sys.exit(cmd_top(args))
     elif args.command == "terminal":
-        cmd_terminal(args)
+        sys.exit(cmd_terminal(args))
     elif args.command == "event":
-        cmd_event(args)
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_event  # S-12 (26.11)
+        sys.exit(cmd_event(args))
     elif args.command == "project":
-        cmd_project(args)
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_project  # S-12 (26.11)
+        sys.exit(cmd_project(args))
     elif args.command in ("context", "route", "relate", "asset", "plan"):
         from and_os.bin.cli_subsystems import get_subsystem
         sub = get_subsystem(args.command)
         ret = sub.execute(args) if sub else 1
         sys.exit(ret)
     elif args.command == "deconstruct":
-        cmd_deconstruct(args)
+        sys.exit(cmd_deconstruct(args))
     elif args.command == "postmortem":
-        cmd_postmortem(args)
+        sys.exit(cmd_postmortem(args))
     elif args.command == "contract":
-        cmd_contract(args)
+        sys.exit(cmd_contract(args))
     elif args.command == "bible":
-        cmd_bible(args)
+        sys.exit(cmd_bible(args))
     elif args.command in ("animatic", "hybrid-render", "consistency", "conform", "montage"):
         from and_os.bin.cli_subsystems import get_subsystem
         sub = get_subsystem(args.command)
@@ -2133,24 +1783,26 @@ def main() -> None:
         ret = sub.execute(args) if sub else 1
         sys.exit(ret)
     elif args.command == "preflight":
-        cmd_preflight(args)
+        sys.exit(cmd_preflight(args))
     elif args.command == "init":
-        cmd_init(args)
+        sys.exit(cmd_init(args))
     elif args.command == "audit":
         cmd_audit(args)
     elif args.command == "sync":
-        cmd_sync(args)
+        sys.exit(cmd_sync(args))
     elif args.command == "state":
-        cmd_state(args)
+        sys.exit(cmd_state(args))
     elif args.command == "chunk":
-        cmd_chunk(args)
+        sys.exit(cmd_chunk(args))
     elif args.command == "taskdb":
-        cmd_taskdb(args)
+        sys.exit(cmd_taskdb(args))
     elif args.command == "backup":
-        cmd_backup(args)
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_backup  # S-12 (26.11)
+        sys.exit(cmd_backup(args))
     elif args.command == "vault":
         cmd_vault(args)
     elif args.command == "toolchain":
+        from and_os.bin.cli_subsystems.cmd_hub import cmd_toolchain  # S-12 (26.11)
         cmd_toolchain(args)
     elif args.command == "vacancy":
         v_args = ["--contour", args.contour]
@@ -2158,29 +1810,23 @@ def main() -> None:
             v_args.append("--confirm")
         if args.dry_run:
             v_args.append("--dry-run")
-        res = run_script("career_radar.py", v_args)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Vacancy scan contour: {args.contour}", skill="career-radar")
+        sys.exit(run_child("career_radar.py", v_args,
+                           telemetry_task=f"Vacancy scan contour: {args.contour}",
+                           telemetry_skill="career-radar"))
     elif args.command == "skill-count":
         sc_args = []
         if args.dry_run:
             sc_args.append("--dry-run")
         if args.json:
             sc_args.append("--json")
-        res = run_script("skill_count_projector.py", sc_args, no_bytecode=True)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry("Skill count SSoT projection", skill="skill-count")
+        sys.exit(run_child("skill_count_projector.py", sc_args,
+                           telemetry_task="Skill count SSoT projection",
+                           telemetry_skill="skill-count", no_bytecode=True))
     elif args.command == "houdini":
         hou_args = list(getattr(args, "extra_args", []) or [])
-        res = run_script("houdini_bridge.py", hou_args, no_bytecode=True)
-        print(res.get("stdout", ""), end="")
-        if res.get("stderr"):
-            print(res["stderr"], file=sys.stderr)
-        auto_log_telemetry(f"Houdini bridge: {hou_args[0] if hou_args else 'status'}", skill="houdini-bridge")
+        sys.exit(run_child("houdini_bridge.py", hou_args,
+                           telemetry_task=f"Houdini bridge: {hou_args[0] if hou_args else 'status'}",
+                           telemetry_skill="houdini-bridge", no_bytecode=True))
     elif args.command == "reverse":
         from and_os.lib.rea_engine import REAEngine
         engine = REAEngine(token_limit=args.token_limit)
@@ -2192,6 +1838,13 @@ def main() -> None:
             else:
                 print(json.dumps(payload, indent=2, ensure_ascii=False))
 
+        def _check_engine(res):
+            """S-05b (26.11): an engine error payload is a failed command,
+            never a green run (missing target, timeout, node absent)."""
+            if isinstance(res, dict) and res.get("success") is False:
+                print(f"❌ REA Engine error: {res.get('error')}", file=sys.stderr)
+                sys.exit(1)
+
         if args.subaction == "status":
             st = engine.status()
             if args.json:
@@ -2201,6 +1854,10 @@ def main() -> None:
                 print(f"{icon} REA Engine: {st.get('engine_version', 'unknown')} | Node: {st.get('node_path')} | Token window: {st.get('token_limit')} tokens (md/yaml/toon; JSON bounded by REA probe limits)")
         elif args.subaction == "check-update":
             upd = engine.check_update()
+            # S-05b (26.11): a failed npm probe must not print "up-to-date".
+            if isinstance(upd, dict) and upd.get("success") is False:
+                print(f"❌ REA update check failed: {upd.get('error')}", file=sys.stderr)
+                sys.exit(1)
             if args.json:
                 print(json.dumps(upd, indent=2, ensure_ascii=False))
             else:
@@ -2213,24 +1870,28 @@ def main() -> None:
                 print("❌ Error: Target path required for analyze", file=sys.stderr)
                 sys.exit(1)
             res = engine.analyze_target(args.target, fmt=args.format)
+            _check_engine(res)
             _emit(res.get("data", res))
         elif args.subaction == "inspect":
             if not args.target:
                 print("❌ Error: Target path required for inspect", file=sys.stderr)
                 sys.exit(1)
             res = engine.inspect_target(args.target, fmt=args.format)
+            _check_engine(res)
             _emit(res.get("data", res))
         elif args.subaction == "search":
             if not args.target or not args.pattern:
                 print("❌ Error: Both target path and --pattern required for search", file=sys.stderr)
                 sys.exit(1)
             res = engine.search_symbols(args.target, args.pattern, fmt=args.format)
+            _check_engine(res)
             _emit(res.get("data", res))
         elif args.subaction == "decompile":
             if not args.target or not args.procedure:
                 print("❌ Error: Both target path and --procedure required for decompile", file=sys.stderr)
                 sys.exit(1)
             res = engine.decompile_procedure(args.target, args.procedure, fmt=args.format)
+            _check_engine(res)
             _emit(res.get("data", res))
     else:
         parser.print_help()

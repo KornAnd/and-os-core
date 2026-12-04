@@ -541,9 +541,9 @@ def get_test_dag() -> Dict[str, Any]:
 
 
 def generate_vault_index_dag(vault_root: str = ".") -> Dict[str, Any]:
-    """Generates the dependency and the links graph of the ANDREY OS subsystems (Graphify Pattern)."""
+    """Generates the dependency and the links graph of the AnD os subsystems (Graphify Pattern)."""
     return {
-        "title": "The links and the subsystems map of ANDREY OS (Graph Index)",
+        "title": "The links and the subsystems map of AnD os (Graph Index)",
         "description": "Topological graph: Manifests -> Skills -> Scripts -> Projects -> Storage",
         "nodes": [
             {
@@ -608,11 +608,11 @@ def generate_vault_index_dag(vault_root: str = ".") -> Dict[str, Any]:
             },
             {
                 "id": "health_hub",
-                "title": "The family health and sport (МЕДСИ, telemetry_sync, Ironman)",
+                "title": "The health & sport domain (clinic, wearable telemetry, endurance training)",
                 "phase": "Level 2: The domain clusters",
                 "skill": "health-diagnostics-hub",
                 "script": "telemetry_sync_sync.py, endurance-training-plan",
-                "inputs": ["telemetry_sync Connect", "Lab forms", "МЕДСИ"],
+                "inputs": ["Wearable telemetry", "Lab forms", "Clinic records"],
                 "outputs": ["health_diagnostics.md", "The training microcycle"],
                 "dod": "The medical gateway and the load safety were honored",
                 "mode": "Parallel",
@@ -641,7 +641,7 @@ def main():
     parser = argparse.ArgumentParser(description="Task Execution Graph Engine (Rule #20)")
     parser.add_argument("--file", "-f", help="Path to the JSON file with the DAG structure")
     parser.add_argument("--test", action="store_true", help="Use the test reference task graph")
-    parser.add_argument("--vault-index", action="store_true", help="Build the graph of the links and the subsystems of ANDREY OS")
+    parser.add_argument("--vault-index", action="store_true", help="Build the graph of the links and the subsystems of AnD os")
     parser.add_argument("--mermaid", action="store_true", help="Print the Mermaid diagram to stdout")
     parser.add_argument("--canvas", help="Path to save the Obsidian Canvas (.canvas) file")
     parser.add_argument("--validate", action="store_true", help="Only check the DAG validity")

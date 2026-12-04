@@ -1,6 +1,6 @@
 """
 bus.py — High-Performance, Atomic & Append-Only Event Journal for AnD os
-AnD os v1.2.0 — Core Architecture Layer (Unix-Grade Concurrency & Events)
+AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Concurrency & Events)
 
 Features:
   - Atomic concurrent appends using POSIX advisory locks (fcntl.flock)
@@ -28,7 +28,7 @@ BUS_FILE = os.path.join(DIR_VAR, "events.jsonl")
 LOCK_FILE = os.path.join(DIR_VAR, "events.lock")
 DEFAULT_MAX_LINES = 1000
 DEFAULT_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
-# 20.11 (F1, Andrey-approved post-incident audit): rotate, do not burn. The
+# 20.11 (F1, the operator-approved post-incident audit): rotate, do not burn. The
 # 14:45:25 mass-deletion incident proved the cost of trim-only rotation: the
 # 999 incident lines were evicted from the 1000-line journal with no archive
 # to fall back on. The evicted rows are now preserved in the monthly archive

@@ -12,12 +12,47 @@ import os
 import re
 import sys
 import glob
+import json
+import datetime
 import tokenize
 from typing import Dict, Any, List, Tuple
 from and_os.lib.health_grid import BaseProbeResult
 
-IGNORE_DIRS = {".space", ".obsidian", ".trash", "Trash", ".opencode", ".makemd", ".smart-env", ".git", "node_modules", ".archive", ".vault_shadow", "vault_shadow", "backups", "scratch", "tmp", "var"}
+IGNORE_DIRS = {".space", ".obsidian", ".trash", "Trash", ".opencode", ".makemd", ".smart-env", ".git", "node_modules", ".archive", ".vault_shadow", "vault_shadow", "backups", "scratch", "tmp", "var", ".dev_snapshots"}
 IGNORE_FILES = {".DS_Store", "Icon\r", "Icon"}
+
+# Rule #72: the sweep journal is a registered data channel (etc/var_retention.json,
+# id "bytecode_sweep"); the cap below is the in-code enforcement.
+SWEEP_LOG_REL = os.path.join("and_os", "var", "bytecode_sweep.jsonl")
+SWEEP_LOG_MAX_LINES = 500
+
+
+def _log_bytecode_sweep(vault_root: str, rel_path: str, outcome: str, error: str = "") -> None:
+    """Append one sweep event to the registered journal (23.11 audit R-10).
+
+    Observability for the hermetic-boundary self-heal: every removal (and
+    every EPERM / other failure) is auditable, which is how the 23.11 pyc
+    incident was traced to its generator. Rotation: when the live journal
+    exceeds SWEEP_LOG_MAX_LINES it is replaced by .1 (one generation kept).
+    A journal write failure must never break the probe itself.
+    """
+    path = os.path.join(vault_root, SWEEP_LOG_REL)
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as handle:
+                if len(handle.readlines()) > SWEEP_LOG_MAX_LINES:
+                    os.replace(path, path + ".1")
+        entry = {
+            "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+            "path": rel_path,
+            "outcome": outcome,
+        }
+        if error:
+            entry["error"] = error
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as err:
+        sys.stderr.write("[fs_syntax_probe] sweep journal write failed: %s\n" % err)
 
 
 class FSSyntaxProbe:
@@ -172,6 +207,7 @@ class FSSyntaxProbe:
         # golden-tolerance contradicted the daily Bytecode Sweep on one
         # invariant; criterion aligned to Rule #71.
         binary_contamination = []
+        sweep_events = 0
         and_os_root = os.path.join(vault_root, "and_os")
         if os.path.exists(and_os_root):
             for broot, bdirs, bfiles in os.walk(and_os_root):
@@ -198,8 +234,12 @@ class FSSyntaxProbe:
                                 if os.path.basename(parent) == "__pycache__" and not os.listdir(parent):
                                     import shutil
                                     shutil.rmtree(parent)
+                            _log_bytecode_sweep(vault_root, rel_bf, "removed")
+                            sweep_events += 1
                         except OSError as err:
                             sys.stderr.write(f"[fs_syntax_probe] Notice removing {rel_bf}: {err}\n")
+                            _log_bytecode_sweep(vault_root, rel_bf, "failed", str(err))
+                            sweep_events += 1
 
         # Ring 0 summary
         total_issues = len(corrupted_files) + len(cjk_files) + (yaml_errors if not fix else 0) + len(naming_issues) + len(conflict_files) + len(syntax_errors) + len(toolchain_errors) + (0 if fix else len(binary_contamination))
@@ -216,7 +256,8 @@ class FSSyntaxProbe:
             "python_scripts_total": len(py_files),
             "pulsar_scripts_scanned": pulsar_scripts_count,
             "syntax_errors": len(syntax_errors),
-            "binary_contamination": len(binary_contamination) if not fix else 0
+            "binary_contamination": len(binary_contamination) if not fix else 0,
+            "sweep_events": sweep_events
         }
 
         # 6. Hermetic Workspace Boundary Check (Rule #7 & Rule #54)

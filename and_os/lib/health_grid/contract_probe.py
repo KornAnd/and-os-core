@@ -128,7 +128,7 @@ class ContractProbe:
                     try:
                         with open(fp, "r", encoding="utf-8") as fsrc:
                             tokens = list(tokenize.generate_tokens(fsrc.readline))
-                    except (OSError, SyntaxError, tokenize.TokenizeError, UnicodeError) as err:
+                    except (OSError, SyntaxError, tokenize.TokenError, UnicodeError) as err:
                         sys.stderr.write(f"[contract_probe] Notice scanning {rel_p}: {type(err).__name__}: {err}\n")
                         continue
                     for tok in tokens:

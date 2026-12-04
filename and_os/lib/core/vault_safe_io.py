@@ -1,5 +1,5 @@
 """
-vault_safe_io.py — Centralized Safe I/O Gateway for Obsidian Vault Notes (AnD os v1.2.0)
+vault_safe_io.py — Centralized Safe I/O Gateway for Obsidian Vault Notes (AnD os v1.7.0)
 Complies with Vault Access Invariant (Rule #19) and Clean Code protocol (ub-mode).
 Provides atomic writes, YAML frontmatter validation, link corruption prevention,
 and payload ceiling checks.
@@ -20,25 +20,50 @@ class VaultSafeIOError(Exception):
     pass
 
 
+def check_frontmatter(content: str) -> Tuple[bool, Optional[str]]:
+    """Strict frontmatter fence contract (f6b, 26.11 — SSoT, Rule #55).
+
+    The strictest variant of the 22.11 fence audit, moved here from
+    mcp_vault_guard so every validator shares one contract:
+      - notes without frontmatter pass;
+      - an opening '---' without a closing fence is rejected;
+      - a closing fence glued to the first body line (`---# Title`)
+        is rejected — it silently voids the frontmatter in Obsidian
+        (4 notes found in the vault, 22.11);
+      - tab indentation inside the YAML block is rejected (YAML
+        forbids tabs).
+    """
+    if not content.startswith("---"):
+        return True, None
+    parts = content.split("---", 2)
+    if len(parts) < 3:
+        return False, "Malformed YAML frontmatter: missing closing '---' fence."
+    if parts[2] and not parts[2].startswith(("\n", "\r")):
+        return False, "Malformed YAML frontmatter: closing fence is not on its own line."
+    if "\t" in parts[1]:
+        return False, "YAML frontmatter error: tabs are forbidden in YAML indentation."
+    return True, None
+
+
 def validate_note_content(content: str) -> Tuple[bool, Optional[str]]:
     """
     Validates note content for AST syntax, frontmatter integrity, and link safety.
     Returns (True, None) if clean, or (False, error_message).
     """
     if len(content.encode("utf-8")) > MAX_NOTE_PAYLOAD_BYTES:
-        return False, f"Payload ceiling exceeded: {len(content)} bytes"
+        # f7 (26.11, A2b): the message must report BYTES - the old text
+        # printed len(content) (chars) with a "bytes" label.
+        return False, (f"Payload ceiling exceeded: "
+                       f"{len(content.encode('utf-8'))} bytes")
 
     for marker in CORRUPTION_MARKERS:
         if marker in content:
             return False, f"Detected link corruption marker: {repr(marker)}"
 
-    # If note has YAML frontmatter, verify delimiter symmetry
-    if content.startswith("---"):
-        parts = content.split("---", 2)
-        if len(parts) < 3:
-            return False, "Unclosed or malformed YAML frontmatter delimiter (missing closing '---')"
-
-    return True, None
+    # f6b (26.11): the fence contract lives in check_frontmatter (SSoT) —
+    # previously only the unclosed case was checked here while the MCP
+    # path carried the stricter glued-fence/tab checks.
+    return check_frontmatter(content)
 
 
 def vault_safe_write(
@@ -87,20 +112,3 @@ def vault_safe_write(
             except OSError:
                 pass
         raise VaultSafeIOError(f"Atomic file write failed for {target_path}: {e}") from e
-
-
-def vault_safe_read(target_path: str, max_bytes: Optional[int] = None) -> str:
-    """
-    Safely reads markdown content from a vault file.
-    """
-    p = Path(target_path).resolve()
-    if not p.exists():
-        raise VaultSafeIOError(f"File not found: {target_path}")
-
-    try:
-        with open(p, "r", encoding="utf-8", errors="replace") as f:
-            if max_bytes:
-                return f.read(max_bytes)
-            return f.read()
-    except OSError as e:
-        raise VaultSafeIOError(f"Read failed for {target_path}: {e}") from e

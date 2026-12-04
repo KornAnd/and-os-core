@@ -69,7 +69,7 @@ def get_current_git_sha() -> str:
             )
             if res.returncode == 0 and res.stdout.strip():
                 return res.stdout.strip()
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             pass
     return "sovereign_vault"
 
@@ -137,7 +137,7 @@ def get_compact_motd_summary() -> str:
     """Returns a token-efficient single-line summary (<30 tokens) for MOTD and agent headers."""
     latest = get_latest_release()
     if not latest:
-        return "AnD os v1.2.0 (Production Release)"
+        return "AnD os v1.7.0 (Production Release)"
     return f"v{latest['version']} ({latest['release_date']}): {latest['summary']}"
 
 

@@ -1,9 +1,9 @@
 ---
 name: external-skills-gateway
-description: "Use when searching, inspecting, filtering, or integrating open-source agent skills from skills.sh, Vercel Labs, and GitHub into AnD os."
+description: "Use when searching, inspecting, filtering, or integrating open-source agent skills from skills.sh, Vercel Labs, and GitHub into AnD os (onboarding/selection of external skills — post-import validation, linting, and dieting are skill-creator)."
 version: "1.1.0"
 lifecycle: ACTIVE
-ttl: VOLATILE
+ttl: STATIC
 reviewed: 2026-11-22
 domain: system
 island: 8

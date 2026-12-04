@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 statusline.py — Dynamic kernel statusline (Runtime Statusline Beacon).
-AnD os v1.2.0 — Island 8 (Kernel & AND_Terminal :8099).
+AnD os v1.7.0 — Island 8 (Kernel & AND_Terminal :8099).
 
 Prints a compact real-time snapshot in a single line (0-token terminal beacon):
 - Current folder / context;
@@ -18,7 +18,7 @@ import subprocess
 import json
 import shutil
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 def get_git_info() -> str:
     try:

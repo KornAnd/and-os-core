@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-system_dashboard.py — The Autonomous Interactive TUI Dashboard (AnD os v1.2.0 Live Top).
+system_dashboard.py — The Autonomous Interactive TUI Dashboard (AnD os v1.7.0 Live Top).
 Principles: Think in Code (Rule #16), the Rich TUI (the autonomy without the AI), 
 The instant slice of the state of the 7 islands, the daemons, the tasks and the ComfyUI nodes.
 
@@ -87,7 +87,7 @@ def render_rich_dashboard() -> None:
     # Header Panel
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     header_text = Text()
-    header_text.append("🌌 AnD os v1.2.0 — Unified Autonomous Executive Console\n", style="bold cyan")
+    header_text.append("🌌 AnD os v1.7.0 — Unified Autonomous Executive Console\n", style="bold cyan")
     header_text.append(f"⏱️ Timestamp: {now_str}  |  The autonomous mode: 🟢 100% Native (No AI Required)", style="dim")
     console.print(Panel(header_text, border_style="cyan"))
 
@@ -101,13 +101,13 @@ def render_rich_dashboard() -> None:
     t_core.add_row("APFS Storage (Free)", f"{free_gb} GB", f"[{disk_color}]{'PASS' if free_gb >= 3.0 else 'CRITICAL'}[/{disk_color}]", "The Rule #43 (Safe Floor >= 3.0GB)")
     t_core.add_row("The System Audit", "18/18 Vectors", "[green]PASS (100%)[/green]", "validate_system.py (v5.0.0)")
     t_core.add_row("The Core Scripts", "74 scripts", "[green]VALID[/green]", "and_os/bin/ (The Hermeticity #42)")
-    t_core.add_row("The OpenCode Skills", "67 skills", "[green]REGISTERED[/green]", "and_os/lib/skills/ (ROUTING.md)")
+    t_core.add_row("The OpenCode Skills", "53 skills", "[green]REGISTERED[/green]", "and_os/lib/skills/ (ROUTING.md)")
     t_core.add_row("The ComfyUI Nodes", f"{comfy_total} types in the base", "[green]VERIFIED[/green]", "The Rule #45 (Zero-Cost & Update Guard)")
     t_core.add_row("SQLite Tasks DB", f"{get_pending_tasks_count()} active tasks", "[cyan]INDEXED[/cyan]", "and_os/var/task_vault.db")
     console.print(t_core)
 
-    # Table 2: 7 Logical Islands Connectivity
-    t_isl = Table(title="🏝️ The 7 Logical Islands (Zero-Isolation Mesh)", border_style="green", expand=True)
+    # Table 2: 9 Logical Islands Connectivity
+    t_isl = Table(title="🏝️ The 9 Logical Islands (Zero-Isolation Mesh)", border_style="green", expand=True)
     t_isl.add_column("#", style="dim", width=3)
     t_isl.add_column("The Island", style="bold green")
     t_isl.add_column("The Context File", style="cyan")
@@ -120,8 +120,10 @@ def render_rich_dashboard() -> None:
         ("3", "Ta-Bu", "Ta-Bu/CONTEXT.md", "The startup incubator, the SaaS, the bots"),
         ("4", "Story", "Story/CONTEXT.md", "The scenarios, the books, the storytelling"),
         ("5", "Product", "Product/CONTEXT.md", "The studio production of the Studio, the Ftrack"),
-        ("6", "Nero", "Nero/CONTEXT.md", "The core of the ANDREY OS, the manifests, the IPC"),
-        ("7", "Pulsar", "Nero/pulsar/INDEX.md", "The 3D conveyor, the external dashboards, the tools")
+        ("6", "Nero", "Nero/CONTEXT.md", "The core of the AnD os, the manifests, the IPC"),
+        ("7", "Pulsar", "Nero/pulsar/INDEX.md", "The 3D conveyor, the external dashboards, the tools"),
+        ("8", "and_os (OS Core)", "and_os/CONTEXT.md", "The microkernel, the sys_cli dispatcher, the OS compiler"),
+        ("9", "Xcode (iOS Games)", "Nero/xcode/CONTEXT.md", "The native iOS/macOS games, Swift 6, SpriteKit")
     ]
     for num, name, path, desc in islands:
         ok = os.path.exists(os.path.join(VAULT_ROOT, path))
@@ -156,7 +158,7 @@ def render_rich_dashboard() -> None:
 def render_plain_dashboard() -> None:
     free_gb = get_disk_gb()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    print(f"\n=== 🌌 AnD os v1.2.0 Autonomous Dashboard ({now_str}) ===")
+    print(f"\n=== 🌌 AnD os v1.7.0 Autonomous Dashboard ({now_str}) ===")
     print(f"  • Storage APFS   : {free_gb} GB Free (Floor >= 3.0GB: {'OK' if free_gb >= 3.0 else 'WARN'})")
     print(f"  • System Vectors : 18/18 PASS (100%)")
     print(f"  • 7 Islands      : 100% Connected (Zero Isolation)")

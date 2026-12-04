@@ -91,7 +91,7 @@ def rule_title(one_liner: str) -> str:
 def build_core_principles() -> Dict[str, str]:
     """Minimal operating principles (consumer: session_gate.py)."""
     return {
-        "language": "RU: dialogue/reports for Andrey; EN: code/configs (#3)",
+        "language": "RU: dialogue/reports for the operator; EN: code/configs (#3)",
         "workflow": "Retrieval → Context → DAG → Execution → Memory (№13)",
         "think_in_code": "script instead of raw data in chat (#16)",
         "governance": "Fast-Track and_os/; Vault Guard Nero/ → sys_cli vault (№19)",
@@ -287,6 +287,15 @@ def verify_rules_freshness() -> Tuple[bool, str]:
         if data.get("rules_count") != len(data.get("rules", {})):
             return False, "Global index rules_count mismatch with rules dict"
 
+        # 3. Canonical rulesCount field parity (F-S2 root-cause guard,
+        # 25.11): no projector updates the field, so it drifted 83 vs 85
+        # across two rule additions. Every verify now goes red on drift.
+        with open(CANONICAL_SYSTEM_JSON, "r", encoding="utf-8") as f:
+            canonical_doc = json.load(f)
+        if canonical_doc.get("rulesCount") != len(canonical_doc.get("rules", {})):
+            return False, ("Canonical rulesCount field drifted from its rules "
+                           "dict — update the field (F-S2 class, 25.11)")
+
         # 2. Check CG Satellite Index
         cg_size_b = os.path.getsize(CG_TARGET_JSON)
         if cg_size_b > CG_SATELLITE_BUDGET_BYTES:
@@ -342,11 +351,23 @@ def main() -> None:
         print(f"🔴 Compile failed: {err}", file=sys.stderr)
         sys.exit(1)
 
+    # S-01 (24.11): rules.md feeds BOTH the fast index and the doc line
+    # index — editing the rules and rebuilding only one is how the doc
+    # index went stale (audit S-01, measured drift 24.11). One command
+    # keeps both surfaces fresh; a rebuild failure fails the compile.
+    import doc_line_index as dli
+    try:
+        dli.build_index(VAULT_ROOT, out_path=os.path.join(VAULT_ROOT, dli.INDEX_REL))
+    except (OSError, ValueError) as err:
+        print(f"🔴 Compile failed (doc_line_index rebuild): {err}", file=sys.stderr)
+        sys.exit(1)
+
     size_b = os.path.getsize(TARGET_JSON)
     cg_size_b = payload.pop("_cg_size_b")
     print("✅ Rules indices compiled successfully:")
     print(f"   • Global Path: {TARGET_JSON} ({size_b} bytes / budget {SIZE_BUDGET_BYTES}, {payload['rules_count']} rules)")
     print(f"   • CG Satellite Path: {CG_TARGET_JSON} ({cg_size_b} bytes, {payload.pop('_cg_rules_count')} rules)")
+    print(f"   • Doc Line Index : {os.path.join(VAULT_ROOT, dli.INDEX_REL)} (rebuilt)")
     print(f"   • Source SHA: {payload['source_sha256'][:12]} (3-source)")
 
 

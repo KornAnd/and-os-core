@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 build_resolver.py — Autonomous build-error resolver with minimal diffs (Minimal Diffs).
-AnD os v1.2.0 — Island 8 (Kernel & Compiler) <-> Island 7 & 9 (CG & Xcode/Swift Engine).
+AnD os v1.7.0 — Island 8 (Kernel & Compiler) <-> Island 7 & 9 (CG & Xcode/Swift Engine).
 
 Minimal Diffs principle:
 1. Architectural refactoring is forbidden when a build breaks.
@@ -19,7 +19,7 @@ import shutil
 import subprocess
 from typing import Dict, Any, Optional
 
-VAULT_ROOT = os.getenv("AND_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 # Rule #71 (Vault Purity): pre-fix rollback backups are cache data, not state.
 BACKUP_DIR = os.path.join(os.path.expanduser("~/.and_os"), "var", "cache", "build_backups")
 os.makedirs(BACKUP_DIR, exist_ok=True)

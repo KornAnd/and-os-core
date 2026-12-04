@@ -1,6 +1,6 @@
 """
 dod_probe.py — Ring 5: Definition of Done (DoD) Quality & Secret Leak Gate.
-AnD os v1.2.0 — Continuous Verification Loop.
+AnD os v1.7.0 — Continuous Verification Loop.
 
 Covers:
   - Phase 5 Secret Leak Scan: Validates absence of API keys ('sk-', 'ghp_', 'AKIA') in code.
@@ -22,6 +22,25 @@ import sys
 import time
 from typing import Dict, Any, List
 from and_os.lib.health_grid import BaseProbeResult
+from and_os.lib.health_grid import read_only
+
+
+def _persist_sec_audit_state(state_dir: str, state_file: str, payload: Dict[str, Any]) -> bool:
+    """Persists the sec_audit baseline state (last run + finding baseline).
+
+    Skipped in a read-only audit (C-07, 23.11): the baseline is a persistent
+    writer, not a read — a read-only audit must not advance it. Returns True
+    when the state was written, False when skipped (read-only) or on FS error.
+    """
+    if read_only.is_read_only():
+        return False
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        with open(state_file, "w", encoding="utf-8") as state_fh:
+            json.dump(payload, state_fh, indent=2, ensure_ascii=False)
+        return True
+    except OSError:
+        return False
 
 IGNORE_DIRS = {".space", ".obsidian", ".trash", "Trash", ".opencode", ".makemd", ".smart-env", ".git", "node_modules", ".archive", "var", ".venv", "venv"}
 
@@ -193,16 +212,14 @@ class DoDProbe:
                         "sec_audit returned no parseable findings "
                         "against a non-empty baseline (output regression?)")
                 new_findings = sorted(current - baseline)
-                os.makedirs(state_dir, exist_ok=True)
-                with open(state_file, "w", encoding="utf-8") as state_fh:
-                    json.dump({
-                        "last_kernel_mtime": newest_kernel,
-                        "last_run": time.strftime("%Y-%m-%d %H:%M:%S"),
-                        "elapsed_seconds": elapsed,
-                        "total": len(current),
-                        "new": len(new_findings),
-                        "baseline": sorted(current),
-                    }, state_fh, indent=2, ensure_ascii=False)
+                _persist_sec_audit_state(state_dir, state_file, {
+                    "last_kernel_mtime": newest_kernel,
+                    "last_run": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "elapsed_seconds": elapsed,
+                    "total": len(current),
+                    "new": len(new_findings),
+                    "baseline": sorted(current),
+                })
                 result.details["sec_audit"] = {
                     "ran": True,
                     "elapsed_s": elapsed,

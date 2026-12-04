@@ -21,7 +21,8 @@ if AI_SCRIPT_DIR not in sys.path:
 try:
     import sync_context
     import state_manager
-    import task_db_engine
+    # The W7-REMOVE (POL-12): the task_db_engine import the REMOVED
+    # (the tracker the disabled, the index_vault the no-op stub).
     import system_tools_map
     import context_router
     import validate_system
@@ -55,12 +56,13 @@ def run_session_init(fix=True, json_output=False):
     except Exception as e:
         results["domain_states"] = {"success": False, "error": str(e)}
 
-    # 3. Task DB SQLite Indexing
-    try:
-        task_db_engine.index_vault()
-        results["task_db"] = {"success": True}
-    except Exception as e:
-        results["task_db"] = {"success": False, "error": str(e)}
+    # 3. Task DB SQLite Indexing — the W7-REMOVE (POL-12, 02.12):
+    # the tracker is DISABLED (the user GO 02.12). The index_vault()
+    # call is REMOVED; the task_vault.db is the frozen dead archive
+    # (the user decision "do not delete the data" — the UNTOUCHED).
+    # The honest marker in the summary (the 0 silent skip, the K7).
+    results["task_db"] = {"success": True, "disabled": True,
+                          "reason": "W7-REMOVE (POL-12): the task tracker is disabled"}
 
     # 4. Build System Toolchain Map
     try:
@@ -122,7 +124,7 @@ def run_session_init(fix=True, json_output=False):
         print(f"🚀 [Sync Service] Startup session initialization completed in {summary['duration_seconds']} s.")
         print(f"  ├─ CONTEXT.md & Quick DB: {'✅ OK' if results['sync_context']['success'] else '⚠️ WARN'}")
         print(f"  ├─ Domain states: {'✅ OK' if results['domain_states']['success'] else '⚠️ WARN'}")
-        print(f"  ├─ SQLite task index: {'✅ OK' if results['task_db']['success'] else '⚠️ WARN'}")
+        print(f"  ├─ SQLite task index: {'⏸ DISABLED (W7-REMOVE, the frozen archive)' if results['task_db'].get('disabled') else ('✅ OK' if results['task_db']['success'] else '⚠️ WARN')}")
         print(f"  ├─ Toolchain map: {'✅ OK' if results['toolchain_map']['success'] else '⚠️ WARN'}")
         print(f"  ├─ SQLite context registry: {'✅ OK' if results['context_router']['success'] else '⚠️ WARN'}")
         print(f"  └─ 13-vector system audit: {'✅ OK' if results['system_audit']['success'] else '⚠️ WARN'}")

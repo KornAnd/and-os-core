@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Asset Indexer for ANDREY OS (v1.1.0)
+Asset Indexer for AnD os (v1.1.0)
 Scans non-MD assets (images, archives, audio, binaries, code exports),
 maps them to parent context files, Obsidian wiki-links, file size/hashes,
 and builds and_os/var/asset_manifest.json + SQLite integration.
