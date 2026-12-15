@@ -899,19 +899,22 @@ class QuickVerifier:
                 "metadata_freshness_under_verify", script)
             mf = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mf)
-            # Standalone detection (the phase-9/11/12 idiom): a
-            # package that ships no governance docs cannot have
-            # stale `updated:` stamps — "missing field" on an ABSENT
-            # doc is a structural artifact, not a metadata defect.
-            # The vault always carries its governance docs, so the
-            # fail-closed semantics are preserved exactly where they
-            # matter (v1.8.0 E2E: the standalone false red).
-            _targets = [os.path.join(self.root_dir, t)
-                        for t in (mf.BUMP_TARGETS + mf.REVIEW_TARGETS)]
-            if not any(os.path.exists(t) for t in _targets):
+            # Standalone detection (the phase-9/11/12 idiom): the
+            # phase keys on the BUMP targets — the docs it auto-bumps
+            # are never shipped in the package (the review-only
+            # ROUTING.md IS whitelisted, and a fresh checkout resets
+            # every mtime, making its staleness signal an artifact).
+            # "missing field" on an ABSENT doc is a structural
+            # artifact, not a metadata defect; the vault always
+            # carries its bump-target docs, so the fail-closed
+            # semantics are preserved exactly where they matter
+            # (v1.8.0 E2E: the standalone false red).
+            _bump_targets = [os.path.join(self.root_dir, t)
+                             for t in mf.BUMP_TARGETS]
+            if not any(os.path.exists(t) for t in _bump_targets):
                 self.results["phase13_metadata"]["skipped"] = True
                 self.results["phase13_metadata"]["message"] = (
-                    "Standalone: no governance docs shipped")
+                    "Standalone: no bump-target governance docs shipped")
                 return
             report = mf.apply_bumps(self.root_dir)
             parts = []
