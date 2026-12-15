@@ -691,18 +691,31 @@ class QuickVerifier:
             }
 
         # 2. Release Ledger Parity Gate (<0.002s)
-        try:
-            from and_os.lib.core.release_ledger import verify_release_parity
-            ok, parity_msg = verify_release_parity()
-            if not ok:
+        # Standalone detection (the phase-8 part-1 idiom): the export
+        # PRUNES the staged ledger to the published set (step 3.7), so
+        # the parity target (the system.json-matching ledger entry) is
+        # structurally absent in a standalone package — parity is NOT
+        # APPLICABLE there, and failing would be a false red for every
+        # package consumer. In the vault (SYSTEM.md present) the gate
+        # runs fail-closed exactly as designed (R-2, 13.12).
+        if os.path.exists(system_md):
+            try:
+                from and_os.lib.core.release_ledger import verify_release_parity
+                ok, parity_msg = verify_release_parity()
+                if not ok:
+                    self.results["phase8_rules"]["passed"] = False
+                    self.results["phase8_rules"]["errors"].append(f"Release Ledger Parity Violation: {parity_msg}")
+            except (ImportError, OSError, ValueError) as err:
+                # Fail-closed: a parity gate that cannot run is reported, not silently passed.
                 self.results["phase8_rules"]["passed"] = False
-                self.results["phase8_rules"]["errors"].append(f"Release Ledger Parity Violation: {parity_msg}")
-        except (ImportError, OSError, ValueError) as err:
-            # Fail-closed: a parity gate that cannot run is reported, not silently passed.
-            self.results["phase8_rules"]["passed"] = False
-            self.results["phase8_rules"]["errors"].append(
-                f"Release Ledger Parity check unavailable: {err.__class__.__name__}: {err}"
-            )
+                self.results["phase8_rules"]["errors"].append(
+                    f"Release Ledger Parity check unavailable: {err.__class__.__name__}: {err}"
+                )
+        else:
+            self.results["phase8_rules"].setdefault("message", "")
+            self.results["phase8_rules"]["message"] += (
+                " | Standalone: ledger parity N/A (the published "
+                "ledger is pruned to the public set)")
 
     def run_phase9_port_map(self) -> None:
         """Phase 9: Canonical Port Map Gate (C16).
@@ -886,6 +899,20 @@ class QuickVerifier:
                 "metadata_freshness_under_verify", script)
             mf = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mf)
+            # Standalone detection (the phase-9/11/12 idiom): a
+            # package that ships no governance docs cannot have
+            # stale `updated:` stamps — "missing field" on an ABSENT
+            # doc is a structural artifact, not a metadata defect.
+            # The vault always carries its governance docs, so the
+            # fail-closed semantics are preserved exactly where they
+            # matter (v1.8.0 E2E: the standalone false red).
+            _targets = [os.path.join(self.root_dir, t)
+                        for t in (mf.BUMP_TARGETS + mf.REVIEW_TARGETS)]
+            if not any(os.path.exists(t) for t in _targets):
+                self.results["phase13_metadata"]["skipped"] = True
+                self.results["phase13_metadata"]["message"] = (
+                    "Standalone: no governance docs shipped")
+                return
             report = mf.apply_bumps(self.root_dir)
             parts = []
             if report.get("bumped"):
