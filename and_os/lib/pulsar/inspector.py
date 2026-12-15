@@ -11,7 +11,11 @@ from pathlib import Path
 
 
 class PulsarInspector:
-    DEFAULT_ROOT = Path("./pulsar")
+    # F-M (13.12 system audit): the default was a hardcoded ~
+    # path (host state in a lib class). Now: PULSAR_ROOT env + the canonical
+    # home mount (no username). Callers may still inject an explicit root.
+    DEFAULT_ROOT = Path(os.getenv("PULSAR_ROOT")
+                        or Path.home() / "ExternalDrive/WORK/pulsar")
     VALID_PORT_RANGE = range(8080, 8100)
 
     def __init__(self, pulsar_root: Optional[Path] = None):

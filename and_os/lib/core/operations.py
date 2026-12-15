@@ -1,6 +1,6 @@
 """
 operations.py — Canonical Microkernel Built-in Operations
-AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Microkernel Operations)
+AnD os v1.10.0 — Core Architecture Layer (Unix-Grade Microkernel Operations)
 
 Defines and registers core operations conforming strictly to OperationSpec:
   - system.ping (v1.0.0): Diagnostics & round-trip check
@@ -12,6 +12,7 @@ Defines and registers core operations conforming strictly to OperationSpec:
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import subprocess
@@ -83,7 +84,31 @@ def handle_system_audit(request: OperationRequest) -> OperationResult:
     child_env = os.environ.copy()
     child_env["PYTHONDONTWRITEBYTECODE"] = "1"
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=vault_root, env=child_env)
+    # K-H4 (13.12 kernel audit): the declared timeout_seconds was never
+    # enforced — a blocked validate_system.py (I/O stall, interactive probe,
+    # deadlock) hung the dispatcher thread FOREVER. Enforce a generous
+    # HANG-GUARD (NOT the tight 30s default: system.audit legitimately runs
+    # ~23s, so enforcing 30s would kill real audits) — 300s catches true hangs
+    # without cutting legitimate slow operations. TimeoutExpired -> an honest
+    # fail-closed result (the hang is surfaced, never swallowed).
+    AUDIT_HANG_GUARD_SECONDS = 300
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              cwd=vault_root, env=child_env,
+                              timeout=AUDIT_HANG_GUARD_SECONDS)
+    except subprocess.TimeoutExpired:
+        err = OperationError(
+            code="AUDIT_TIMEOUT",
+            message=(f"system.audit subprocess exceeded the "
+                     f"{AUDIT_HANG_GUARD_SECONDS}s hang-guard (I/O stall or "
+                     f"deadlock) — fail closed"),
+            recoverable=False
+        )
+        return OperationResult(
+            operation_id=request.operation_id,
+            success=False,
+            error=err
+        )
     success = (proc.returncode == 0)
 
     if success:
@@ -154,11 +179,23 @@ def handle_state_set(request: OperationRequest) -> OperationResult:
     store = CoreMetadataStore()
     try:
         store.set(key, val, source=source)
-        # Verify read-back postcondition
+        # Verify read-back postcondition.
+        # ST-2/M-8 (13.12 kernel audit): the raw `!=` comparison FALSE-FAILED
+        # on JSON round-trips — a tuple value comes back as a list, and
+        # 1 == True slips through as a false PASS. Compare CANONICAL JSON
+        # forms (the same serialization the store applied on write).
         readback = store.get(key)
-        if readback is None or readback["value"] != val:
+        if readback is None or (
+            json.dumps(readback["value"], sort_keys=True, default=str)
+            != json.dumps(val, sort_keys=True, default=str)
+        ):
             raise RuntimeError(f"Read-back postcondition check failed for key '{key}'")
     except Exception as e:
+        # Broad by design: a dispatch handler must NEVER leak (the
+        # dispatcher's contract) — every store failure maps to a
+        # STORE_WRITE_ERROR result. (M-8: the read-back normalization
+        # above is the real fix; the TypeError class the audit named
+        # originates in state_manager.save_states, fixed in stage 4.)
         return OperationResult(
             operation_id=request.operation_id,
             success=False,
@@ -233,7 +270,10 @@ SPEC_SYSTEM_AUDIT = OperationSpec(
     version="1.0.0",
     description="Execute full Health Grid system audit verification",
     capabilities_required=(Capability.FS_READ, Capability.PROC_EXEC),
-    side_effects=(SideEffect.NONE,),
+    # M-dispatch-2 (13.12 kernel audit): the handler SPAWNS validate_system.py
+    # as a subprocess — the declared SideEffect.NONE was a fabrication (the
+    # enum existed but nothing honest used it). Declare the real impact.
+    side_effects=(SideEffect.PROCESS_SPAWN,),
     # C14 K2: 'deep' removed from the declared contract — validate_system.py
     # has no --deep flag, so the parameter was a no-op phantom.
     params_schema={
@@ -303,6 +343,11 @@ SPEC_EVENT_EMIT = OperationSpec(
     description="Atomically emit an event to the append-only journal",
     capabilities_required=(Capability.IPC_EMIT,),
     side_effects=(SideEffect.EVENT_APPEND,),
+    # M-dispatch-3 (13.12 kernel audit): NOT idempotent — every call appends
+    # a FRESH event_id (uuid4); a "replay" would DUPLICATE the journal row,
+    # corrupting the append-only trail. The inherited idempotent=True default
+    # was a false declaration for this handler.
+    idempotent=False,
     params_schema={
         "type": "object",
         "properties": {

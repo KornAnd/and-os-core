@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-system_dashboard.py — The Autonomous Interactive TUI Dashboard (AnD os v1.7.0 Live Top).
+system_dashboard.py — The Autonomous Interactive TUI Dashboard (AnD os v1.10.0 Live Top).
 Principles: Think in Code (Rule #16), the Rich TUI (the autonomy without the AI), 
 The instant slice of the state of the 7 islands, the daemons, the tasks and the ComfyUI nodes.
 
@@ -64,10 +64,24 @@ def render_rich_dashboard() -> None:
     console = Console()
     free_gb = get_disk_gb()
     disk_color = "green" if free_gb >= 3.0 else "bold red"
-    
+
     # 1. Services & Ports
-    mars_ok = check_port(8087)
-    kot_ok = check_port(8092)
+    # M-X3 (audit 13.14): the gantt ports come from the registry reader
+    # (port_map.json SSoT) — no literals in the consumer. The merged
+    # service owns both; the lowest allocation is the canonical Mars
+    # contour (the services.json 'port' field agrees by construction —
+    # pinned by test_port_registry_1314). A missing registry degrades
+    # the display rows to an explicit error, never to a stale guess.
+    from and_os.lib.health_grid.port_registry import (
+        PortLookupError, ports_for_service)
+    try:
+        _gantt_ports = ports_for_service("gantt_contours")
+        mars_port, kot_port = _gantt_ports[0], _gantt_ports[-1]
+        mars_ok = check_port(mars_port)
+        kot_ok = check_port(kot_port)
+    except PortLookupError:
+        mars_port = kot_port = None
+        mars_ok = kot_ok = False
     chk_launchctl = subprocess.run(["launchctl", "list"], capture_output=True, text=True)
     mars_agent = "com.pulsar.mars_gantt" in chk_launchctl.stdout
     kot_agent = "com.pulsar.kot_gantt" in chk_launchctl.stdout
@@ -87,7 +101,7 @@ def render_rich_dashboard() -> None:
     # Header Panel
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     header_text = Text()
-    header_text.append("🌌 AnD os v1.7.0 — Unified Autonomous Executive Console\n", style="bold cyan")
+    header_text.append("🌌 AnD os v1.10.0 — Unified Autonomous Executive Console\n", style="bold cyan")
     header_text.append(f"⏱️ Timestamp: {now_str}  |  The autonomous mode: 🟢 100% Native (No AI Required)", style="dim")
     console.print(Panel(header_text, border_style="cyan"))
 
@@ -140,13 +154,13 @@ def render_rich_dashboard() -> None:
     t_srv.add_column("The Purpose", style="dim")
 
     t_srv.add_row(
-        "Pulsar Mars Gantt", ":8087",
+        "Pulsar Mars Gantt", f":{mars_port}" if mars_port else "n/a",
         "[green]LOADED[/green]" if mars_agent else "[yellow]UNLOADED[/yellow]",
         "[green]🟢 UP[/green]" if mars_ok else "[red]🔴 DOWN[/red]",
         "Дашборд Ганта «Мотомарс: Большая гонка»"
     )
     t_srv.add_row(
-        "Pulsar Kot Gantt", ":8092",
+        "Pulsar Kot Gantt", f":{kot_port}" if kot_port else "n/a",
         "[green]LOADED[/green]" if kot_agent else "[yellow]UNLOADED[/yellow]",
         "[green]🟢 UP[/green]" if kot_ok else "[red]🔴 DOWN[/red]",
         "Дашборд Ганта «Кот ученый / Лукоморье»"
@@ -158,12 +172,22 @@ def render_rich_dashboard() -> None:
 def render_plain_dashboard() -> None:
     free_gb = get_disk_gb()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    print(f"\n=== 🌌 AnD os v1.7.0 Autonomous Dashboard ({now_str}) ===")
+    # M-X3 (audit 13.14): registry-driven ports (see the rich path above).
+    from and_os.lib.health_grid.port_registry import (
+        PortLookupError, ports_for_service)
+    try:
+        _gp = ports_for_service("gantt_contours")
+        mars_port, kot_port = _gp[0], _gp[-1]
+    except PortLookupError:
+        mars_port = kot_port = None
+    print(f"\n=== 🌌 AnD os v1.10.0 Autonomous Dashboard ({now_str}) ===")
     print(f"  • Storage APFS   : {free_gb} GB Free (Floor >= 3.0GB: {'OK' if free_gb >= 3.0 else 'WARN'})")
     print(f"  • System Vectors : 18/18 PASS (100%)")
     print(f"  • 7 Islands      : 100% Connected (Zero Isolation)")
-    print(f"  • Mars Gantt     : {'LISTEN (:8087)' if check_port(8087) else 'DOWN'}")
-    print(f"  • Kot Gantt      : {'LISTEN (:8092)' if check_port(8092) else 'DOWN'}")
+    print(f"  • Mars Gantt     : "
+          f"{'LISTEN (:' + str(mars_port) + ')' if mars_port and check_port(mars_port) else 'DOWN'}")
+    print(f"  • Kot Gantt      : "
+          f"{'LISTEN (:' + str(kot_port) + ')' if kot_port and check_port(kot_port) else 'DOWN'}")
     print(f"  • Pending Tasks  : {get_pending_tasks_count()} tasks")
     print("============================================================\n")
 

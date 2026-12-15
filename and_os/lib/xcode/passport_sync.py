@@ -4,13 +4,38 @@ Synchronizes physical /WORK/xcode/ projects with Nero/xcode/ Markdown passports
 and updates Проекты_Xcode.base metadata.
 """
 
+import os
+import sys
 from pathlib import Path
 from typing import Dict, Any, List
 from and_os.lib.xcode.inspector import XcodeInspector
 
 
+def _atomic_write_text(path, content: str) -> None:
+    """C-01 atomic write (E-F16, audit 13.14): temp + fsync + replace —
+    a timeout-kill mid-write used to leave a truncated passport note."""
+    tmp = f"{path}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError as err:
+                print(f"[passport_sync] warning: orphan temp not removed "
+                      f"({tmp}): {err}", file=sys.stderr)
+
+
 class XcodePassportSync:
-    DEFAULT_VAULT = Path(".")
+    # F-M (13.12 system audit): hardcoded ~ -> env override +
+    # home-relative canonical (same AND_VAULT_ROOT/AND_ROOT contract as
+    # root_config; no username).
+    DEFAULT_VAULT = Path(os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT")
+                         or Path.home() / "Documents" / "Obsidian Vault")
 
     def __init__(self, vault_root: Path = None, inspector: XcodeInspector = None):
         self.vault_root = vault_root or self.DEFAULT_VAULT
@@ -32,13 +57,20 @@ class XcodePassportSync:
 
             content = self._render_passport(proj)
             if not passport_path.exists():
-                with open(passport_path, "w", encoding="utf-8") as f:
-                    f.write(content)
+                _atomic_write_text(passport_path, content)
                 created.append(proj_id)
             else:
-                with open(passport_path, "w", encoding="utf-8") as f:
-                    f.write(content)
-                updated.append(proj_id)
+                # E-F16 (audit 13.14): diff-skip — the daily full
+                # rewrite churned mtime/content even when nothing
+                # changed (and a timeout-kill mid-write truncated the
+                # note; the write itself is atomic now).
+                try:
+                    current = passport_path.read_text(encoding="utf-8")
+                except OSError:
+                    current = None
+                if current != content:
+                    _atomic_write_text(passport_path, content)
+                    updated.append(proj_id)
 
             synced.append(proj_id)
 

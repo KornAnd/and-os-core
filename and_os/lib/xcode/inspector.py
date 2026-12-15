@@ -10,7 +10,10 @@ from pathlib import Path
 
 
 class XcodeInspector:
-    DEFAULT_ROOT = Path("./xcode")
+    # F-M (13.12 system audit): hardcoded ~ -> XCODE_ROOT env +
+    # home-relative canonical (no username; matches sys_cli's XCODE_ROOT).
+    DEFAULT_ROOT = Path(os.getenv("XCODE_ROOT")
+                        or Path.home() / "ExternalDrive/WORK/xcode")
 
     def __init__(self, xcode_root: Optional[Path] = None):
         self.root = xcode_root or self.DEFAULT_ROOT

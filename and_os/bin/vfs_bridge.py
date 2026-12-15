@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-vfs_bridge.py — CLI Router and Bridge for VFS Subsystem in AnD os v1.7.0.
+vfs_bridge.py — CLI Router and Bridge for VFS Subsystem in AnD os v1.10.0.
 Part of AnD os Binary Bridges (and_os/bin/).
 
 Commands:
@@ -27,25 +27,37 @@ PID_FILE = os.path.join(VAR_DIR, "vfs_daemon.pid")
 LIB_DIR = os.path.join(AND_OS_ROOT, "lib")
 if LIB_DIR not in sys.path:
     sys.path.insert(0, LIB_DIR)
+# sbin for the shared daemon primitives (audit H-2: one zombie-aware
+# liveness semantics; EXIT_GUARD_BUSY single-sourced from the daemon).
+SBIN_DIR = os.path.join(AND_OS_ROOT, "sbin")
+if SBIN_DIR not in sys.path:
+    sys.path.insert(0, SBIN_DIR)
+from vfs_common import pid_is_healthy  # noqa: E402
+from vfs_daemon import EXIT_GUARD_BUSY  # noqa: E402
 
 from vfs.vfs_engine import VFSEngine
 
 
 def is_daemon_running() -> int:
-    pid_candidates = [
-        PID_FILE,
-        os.path.expanduser("~/.and_os/var/vfs_daemon.pid")
-    ]
-    for pf in pid_candidates:
-        if os.path.exists(pf):
-            try:
-                with open(pf, "r") as f:
-                    pid = int(f.read().strip())
-                os.kill(pid, 0)
+    """Zombie-aware liveness + single token source (audit H-2/C F-15).
+
+    The second candidate (~/.and_os/var/vfs_daemon.pid) was vestigial —
+    no writer ever produced it. The kill-0 probe read a <defunct> as
+    'alive' (the 13.14 corpse-era semantics); the shared primitive is
+    zombie-aware.
+    """
+    if os.path.exists(PID_FILE):
+        try:
+            with open(PID_FILE, "r") as f:
+                pid = int(f.read().strip())
+            if pid_is_healthy(pid):
                 return pid
-            except (OSError, ValueError):
-                # a stale pid file or the process already exited
-                pass
+            # A stale/dead token is loud, never a silent pass.
+            sys.stderr.write(
+                f"[vfs_bridge] stale pidfile: PID {pid} is not healthy "
+                "(dead/zombie)\n")
+        except (OSError, ValueError) as err:
+            sys.stderr.write(f"[vfs_bridge] unreadable pidfile: {err}\n")
     return 0
 
 
@@ -70,7 +82,7 @@ def cmd_status() -> None:
     daemon_badge = f"🟢 ACTIVE (PID {pid}){resource_badge}" if pid else "⚪ INACTIVE (On-Demand Mode)"
     db_size_kb = round(os.path.getsize(stats["db_path"]) / 1024, 1) if os.path.exists(stats["db_path"]) else 0
     
-    print(f"=== 🛰️ AnD os v1.7.0 Virtual File System (VFS Status) ===")
+    print(f"=== 🛰️ AnD os v1.10.0 Virtual File System (VFS Status) ===")
     print(f"📡 Daemon status: {daemon_badge}")
     print(f"📁 Total files in the index: {stats['total_files']} (Notes: {stats['markdown_notes']})")
     print(f"💾 State database: {os.path.basename(stats['db_path'])} ({db_size_kb} KB)")
@@ -108,20 +120,40 @@ def cmd_start_daemon() -> None:
         return
     daemon_script = os.path.join(AND_OS_ROOT, "sbin/vfs_daemon.py")
     log_file = os.path.join(VAR_DIR, "vfs_daemon.log")
+    # Rule #68 (audit C F-16): the Golden Stack interpreter — whoever
+    # runs `sys_cli vfs --start` must not define the daemon's python.
+    golden_python = os.path.join(AND_OS_ROOT, ".venv", "bin", "python3")
     out = open(log_file, "a", encoding="utf-8")
     proc = subprocess.Popen(
-        [sys.executable, daemon_script, "--watch"],
+        [golden_python, daemon_script, "--watch"],
         stdin=subprocess.DEVNULL,
         stdout=out,
         stderr=out,
         start_new_session=True
     )
-    print(f"🚀 VFS Daemon launched in the background (PID {proc.pid}). Log: {os.path.relpath(log_file, VAULT_ROOT)}")
+    # Honest launch report (audit H-2): the daemon's flock guard exits
+    # 75 within a second when another instance holds the lock — wait
+    # for the verdict instead of printing "launched" unconditionally.
+    try:
+        rc = proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        rc = None  # still alive after 3s = a running daemon
+    if rc == EXIT_GUARD_BUSY:
+        print("⚠️ VFS Daemon is already running (lifetime lock held) — "
+              "nothing launched.")
+    elif rc not in (None, 0):
+        print(f"❌ VFS Daemon failed to start (exit {rc}); log: "
+              f"{os.path.relpath(log_file, VAULT_ROOT)}")
+    else:
+        print(f"🚀 VFS Daemon launched in the background (PID {proc.pid}). "
+              f"Log: {os.path.relpath(log_file, VAULT_ROOT)}")
 
 
 def cmd_stop_daemon() -> None:
     daemon_script = os.path.join(AND_OS_ROOT, "sbin/vfs_daemon.py")
-    subprocess.run([sys.executable, daemon_script, "--stop"])
+    # Rule #68 (audit C F-16): golden pin, not the caller's interpreter.
+    golden_python = os.path.join(AND_OS_ROOT, ".venv", "bin", "python3")
+    subprocess.run([golden_python, daemon_script, "--stop"])
 
 
 def cmd_pulsar() -> None:

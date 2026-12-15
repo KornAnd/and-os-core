@@ -1,6 +1,6 @@
 """
 state.py — Provenance-Aware State Manager & Core SQLite Metadata Store
-AnD os v1.7.0 — Core Architecture Layer (Truth in State Standard)
+AnD os v1.10.0 — Core Architecture Layer (Truth in State Standard)
 
 Replaces synthetic default states with explicit provenance:
   - StateFreshness (VERIFIED, CACHED, STALE, UNKNOWN)
@@ -33,10 +33,17 @@ STATE_LOCK_FILE = STATE_FILE + ".lock"
 
 
 class StateFreshness(str, Enum):
-    """Degrees of state certainty."""
+    """Degrees of state certainty.
+
+    ST-3 honesty (13.12 kernel audit): STALE is RESERVED — no TTL evaluator
+    exists in the kernel yet, so nothing currently produces it; it is kept
+    as the declared contract level for a future freshness sweep. CACHED and
+    UNKNOWN are producible (ProvenanceRecord defaults / store.set with an
+    explicit freshness / create_unknown_domain_state).
+    """
     VERIFIED = "VERIFIED"   # Validated directly against physical source document
     CACHED = "CACHED"       # Read from persistent cache with known observation timestamp
-    STALE = "STALE"         # Timestamp exceeds freshness TTL
+    STALE = "STALE"         # Timestamp exceeds freshness TTL (reserved: no TTL evaluator yet)
     UNKNOWN = "UNKNOWN"     # No verified record exists; synthetic defaults are forbidden
 
 
@@ -100,8 +107,17 @@ class CoreMetadataStore:
                 f"Domain-specific records must remain in island stores."
             )
 
-    def set(self, key: str, value: Any, source: str = "core") -> None:
-        """Sets an operational state key with atomic commit."""
+    def set(self, key: str, value: Any, source: str = "core",
+            freshness: "StateFreshness" = StateFreshness.VERIFIED) -> None:
+        """Sets an operational state key with atomic commit.
+
+        ST-3 (13.12 kernel audit): the write used to launder EVERY value to
+        StateFreshness.VERIFIED — the enum's CACHED/UNKNOWN/STALE levels
+        were unreachable through this path (decorative). Freshness is now
+        an explicit parameter: the default VERIFIED means "the caller
+        observed this value directly"; a caller recording a cached or
+        unverified value MUST declare its real level.
+        """
         self._validate_key(key)
         now_iso = datetime.now(timezone.utc).isoformat()
         val_str = json.dumps(value, ensure_ascii=False)
@@ -109,7 +125,7 @@ class CoreMetadataStore:
             conn.execute("""
                 INSERT OR REPLACE INTO core_state_metadata (key, value_json, source, observed_at, freshness)
                 VALUES (?, ?, ?, ?, ?)
-            """, (key, val_str, source, now_iso, StateFreshness.VERIFIED.value))
+            """, (key, val_str, source, now_iso, StateFreshness(freshness).value))
             conn.commit()
 
     def get(self, key: str) -> Optional[Dict[str, Any]]:

@@ -79,6 +79,28 @@ class FSSyntaxProbe:
         conflict_pattern = re.compile(r"(\s\(\d+\)|\scopy|\s\u043a\u043e\u043f\u0438\u044f)\.[a-zA-Z0-9]+$", re.IGNORECASE)
         conflict_files = []
 
+        # 4b. Self-nested ZONE trees (R-STRAY detector, 12.12 W-PATH-AUDIT §10):
+        # a zone directory named exactly like its parent is the double-join
+        # signature (and_os/and_os/... — the stray-tree class that polluted
+        # the vault from 20.11 to 12.12). Scoped to KNOWN zone roots (SSoT
+        # islands_registry + and_os) so third-party trees with legitimate
+        # self-nesting (e.g. site-packages licenses/licenses) never trip it.
+        # The mutation canary only catches ACTIVE writers between snapshots;
+        # this structural check also catches DORMANT contamination.
+        nested_zone_dirs = []
+        zone_roots = {"and_os"}
+        try:
+            with open(os.path.join(vault_root, "and_os", "etc",
+                                   "islands_registry.json"),
+                      encoding="utf-8") as _zf:
+                for _isl in json.load(_zf).get("islands", []):
+                    if isinstance(_isl, dict) and _isl.get("dir"):
+                        zone_roots.add(_isl["dir"])
+        except (OSError, ValueError):
+            zone_roots.update({"Nero", "Clippings", "Product", "Story",
+                               "Ta-Bu", "Book", "Studio", "Tasks",
+                               "Industry", "Tags", "CG_core"})
+
         for root, dirs, files in os.walk(vault_root):
             dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".tmp.drive")]
             
@@ -86,6 +108,9 @@ class FSSyntaxProbe:
             for d in dirs:
                 if d.strip() != d or bad_chars.search(d):
                     naming_issues.append(('dir', os.path.join(root, d), d))
+                # R-STRAY detector: self-nested ZONE tree (double-join signature)
+                if d == os.path.basename(root) and d in zone_roots:
+                    nested_zone_dirs.append(os.path.join(root, d))
 
             for f in files:
                 if f in IGNORE_FILES or f.startswith("Icon") or f.startswith(".tmp.drive"):
@@ -242,7 +267,7 @@ class FSSyntaxProbe:
                             sweep_events += 1
 
         # Ring 0 summary
-        total_issues = len(corrupted_files) + len(cjk_files) + (yaml_errors if not fix else 0) + len(naming_issues) + len(conflict_files) + len(syntax_errors) + len(toolchain_errors) + (0 if fix else len(binary_contamination))
+        total_issues = len(corrupted_files) + len(cjk_files) + (yaml_errors if not fix else 0) + len(naming_issues) + len(conflict_files) + len(syntax_errors) + len(toolchain_errors) + (0 if fix else len(binary_contamination)) + len(nested_zone_dirs)
         result.issues_count = total_issues
         result.passed = (total_issues == 0)
 
@@ -257,7 +282,8 @@ class FSSyntaxProbe:
             "pulsar_scripts_scanned": pulsar_scripts_count,
             "syntax_errors": len(syntax_errors),
             "binary_contamination": len(binary_contamination) if not fix else 0,
-            "sweep_events": sweep_events
+            "sweep_events": sweep_events,
+            "nested_zone_dirs": len(nested_zone_dirs)
         }
 
         # 6. Hermetic Workspace Boundary Check (Rule #7 & Rule #54)
@@ -320,5 +346,13 @@ class FSSyntaxProbe:
             result.warnings.append(f"Conflict file copies: {len(conflict_files)}")
         if naming_issues:
             result.warnings.append(f"Path semantic violations: {len(naming_issues)}")
+        if nested_zone_dirs:
+            shown = ", ".join(os.path.relpath(p, vault_root)
+                              for p in sorted(nested_zone_dirs)[:5])
+            result.errors.append(
+                f"Self-nested zone tree(s) (double-join signature, "
+                f"W-PATH-AUDIT §10 class): {len(nested_zone_dirs)} — {shown}"
+                " — a path builder resolved VAULT_ROOT one level short;"
+                " quarantine the tree and fix the writer (Rule #53)")
 
         return result

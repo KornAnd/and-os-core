@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 codemap_engine.py — Ultra-lightweight architectural code map generator (Codemaps Engine).
-AnD os v1.7.0 — Island 8 (Kernel & System Compiler).
+AnD os v1.10.0 — Island 8 (Kernel & System Compiler).
 
 Provides ~95% token economy when studying project structure:
 1. Scans the AST (Abstract Syntax Tree) of Python (.py) and Swift (.swift) sources.

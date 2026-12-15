@@ -16,7 +16,10 @@ sys.dont_write_bytecode = True  # Rule #71: no bytecode leaks from entrypoints.
 import glob
 from datetime import datetime
 
-VAULT = os.path.expanduser("~/Documents/Obsidian Vault")
+# M-X6 (audit 13.14): env-override aware root (the supervisor_paths
+# convention) — an expanduser-only root split-brains under relocation.
+VAULT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") \
+    or os.path.expanduser("~/Documents/Obsidian Vault")
 if VAULT not in sys.path:
     sys.path.insert(0, VAULT)
 from and_os.lib.core.vault_safe_io import vault_safe_write

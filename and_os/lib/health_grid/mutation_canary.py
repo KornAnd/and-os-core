@@ -31,6 +31,17 @@ EXCLUDED_DIRS = EXCLUDED_DIRS + (".obsidian", ".makemd")
 # and_os/proc/{pulsar,system}.stat; same sanctioned-volatile class as
 # and_os/var, which already covers the var/proc mesh).
 EXCLUDED_DIRS = EXCLUDED_DIRS + ("and_os/proc",)
+# The Rule #11 telemetry journal: append-only, EVERY sys_cli subcommand
+# invocation logs a line (sys_cli.auto_log_telemetry). 09.12 audit: a
+# concurrent full-suite run (the neighbor's W6 verification) logged through
+# sys_cli for minutes; a sustained ambient writer spans BOTH bin_smoke
+# canary windows and the 26.11 F7 reproduction heuristic (built against
+# one-shot daemon writes) misread the journal appends as a dead-entrypoint
+# defect. Isolated re-run proved the smoke targets write nothing (86
+# --help + 1 functional smoke: 0 bytes — direct execution, no sys_cli
+# dispatch). PATH-BASED exclusion: a same-named file in another directory
+# stays monitored (no over-exclusion; the vault carries one journal).
+EXCLUDED_FILE_PATHS = ("and_os/lib/skills/telemetry.md",)
 
 
 def snapshot(vault_root: str) -> dict:
@@ -50,6 +61,8 @@ def snapshot(vault_root: str) -> dict:
                 continue
             full = os.path.join(root, name)
             rel = os.path.normpath(os.path.relpath(full, vault_root))
+            if rel in EXCLUDED_FILE_PATHS:
+                continue
             try:
                 st = os.stat(full)
             except OSError:

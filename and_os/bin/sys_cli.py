@@ -72,6 +72,12 @@ from and_os.bin.cli_subsystems.base import (  # noqa: E402  (S-12 SSoT)
     auto_log_telemetry,
     run_script,
 )
+# Ring 2.6 long-file cap (13.12 release wave): the permission-probe cluster
+# moved to sys_cli_gates.py; re-exported here so consumers and tests keep
+# the historical import path (sys_cli.oc_permission_table_edit_bypass).
+from and_os.bin.sys_cli_gates import (  # noqa: E402  (F401: re-export)
+    oc_permission_table_edit_bypass,
+)
 
 def run_child(script_name: str, args_list: list, telemetry_task: str = None,
               telemetry_skill: str = "sys_cli", **script_kwargs) -> int:
@@ -93,47 +99,26 @@ def run_child(script_name: str, args_list: list, telemetry_task: str = None,
         auto_log_telemetry(telemetry_task, skill=telemetry_skill)
     return res.get("returncode", 0)
 
-def oc_permission_table_edit_bypass(db_paths: Optional[tuple] = None) -> List[tuple]:
-    """P1-2 (22.11 deep audit, AUDIT_SYSTEM_DEEP): detect 'Always allow'
-    `edit *` grants in the OpenCode sqlite `permission` table.
+def _quarantine_for_removal(path: str) -> None:
+    """M-1 (13.12 kernel audit, Rule #53): NO physical delete.
 
-    Such a grant SILENTLY disables the island ASK gate project-wide (only deny
-    rules are immune — AGENTS.md 22.11 decision), which the JSON `permissions`
-    arrays are blind to. That blind spot let `sys_cli hooks` print a false
-    green while a live `edit *` row nullified all island asks (incident 22.11).
-
-    Read-only. Returns [(db_path, row_id, resource), ...] for broad edit grants
-    (action == 'edit' AND resource == '*'). Empty list = no bypass grant present.
-    """
-    if db_paths is None:
-        env = os.environ.get("OC_PERMISSION_DB")
-        if env:
-            # os.pathsep-joined override (testability / non-standard layouts).
-            db_paths = tuple(p for p in env.split(os.pathsep) if p)
-        else:
-            db_paths = (
-                os.path.expanduser("~/.local/share/opencode/opencode.db"),
-                os.path.expanduser("~/.local/share/opencode/opencode-.db"),
-            )
-    import sqlite3
-    bypass: List[tuple] = []
-    for db_path in db_paths:
-        if not db_path or not os.path.exists(db_path):
-            continue
-        con = None
-        try:
-            con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=5)
-            cur = con.execute("SELECT id, action, resource FROM permission")
-            for row_id, action, resource in cur.fetchall():
-                if action == "edit" and resource == "*":
-                    bypass.append((db_path, row_id, resource))
-        except sqlite3.Error:
-            # Unreadable/corrupt DB: skip it (defensive read-only probe).
-            continue
-        finally:
-            if con is not None:
-                con.close()
-    return bypass
+    sync_global_rules runs on EXTERNAL mirrors (Gemini/Pulsar dirs), and
+    the vault trash channel (`sys_cli trash`) is vault-contained (S-11) —
+    it would refuse these paths. So quarantine LOCALLY: rename into a
+    `.trash/` folder next to the file. The content survives (restore
+    possible); os.remove never runs on user-visible files here."""
+    parent = os.path.dirname(path)
+    base = os.path.basename(path)
+    trash_dir = os.path.join(parent, ".trash")
+    os.makedirs(trash_dir, exist_ok=True)
+    dst = os.path.join(trash_dir, base)
+    if os.path.exists(dst):
+        # no silent overwrite — timestamp the collision (mirrors the
+        # vault trash's loud-refusal posture, but non-interactive: sync
+        # is automated).
+        stem, ext = os.path.splitext(base)
+        dst = os.path.join(trash_dir, f"{stem}.{int(time.time())}{ext}")
+    shutil.move(path, dst)
 
 def sync_global_rules() -> None:
     """Сквозная синхронизация канонических правил Obsidian Vault с глобальным окружением Antigravity и Pulsar."""
@@ -155,9 +140,10 @@ def sync_global_rules() -> None:
         stray_path = os.path.join(pulsar_root, stray_name)
         if os.path.islink(stray_path):
             try:
-                os.remove(stray_path)
+                # M-1 (Rule #53): quarantine, never physically delete.
+                _quarantine_for_removal(stray_path)
             except OSError as err:
-                sys.stderr.write(f"[sys_cli:sync_rules] Warning: failed to remove stray symlink {stray_path}: {err}\n")
+                sys.stderr.write(f"[sys_cli:sync_rules] Warning: failed to quarantine stray symlink {stray_path}: {err}\n")
 
     synced = 0
     for target_dir in targets:
@@ -168,7 +154,10 @@ def sync_global_rules() -> None:
                     try:
                         if not os.path.exists(dest) or not os.path.islink(dest) or os.path.realpath(dest) != os.path.realpath(src):
                             if os.path.islink(dest) or os.path.exists(dest):
-                                os.remove(dest)
+                                # M-1 (Rule #53): the old dest may be a REGULAR
+                                # file (not a symlink) — os.remove destroyed it
+                                # physically, every sync, no recovery. Quarantine.
+                                _quarantine_for_removal(dest)
                             os.symlink(src, dest)
                             synced += 1
                     except OSError as err:
@@ -177,7 +166,7 @@ def sync_global_rules() -> None:
 
 def print_agent_motd() -> None:
     """L1 Fast Agent Capsule / MOTD Banner (~80 tokens). Output once on init/preflight."""
-    ver = "1.7.0"
+    ver = "1.10.0"
     rel_summary = ""
     try:
         from and_os.lib.core.root_config import get_system_version
@@ -244,6 +233,17 @@ def cmd_sync(args: Any) -> int:
     # S-05a (26.11): the command rc is the worst child rc — a failed
     # component must not masquerade as a completed sync.
     rc = res.get("returncode", 0)
+
+    # M-2 (13.12 kernel audit): `sync` WITHOUT --fix was a LIE — only
+    # sync_context received --check, while state/taskdb/blueprint/
+    # toolchain/global-rules were MUTATED anyway (a "diagnostic" run
+    # with write side effects). Diagnostic mode is now truly read-only:
+    # every mutation phase runs ONLY under --fix.
+    if not args.fix:
+        print("🔍 Diagnostic mode (no --fix): context check only — state/"
+              "taskdb/blueprint/toolchain/global-rules mutations SKIPPED.")
+        auto_log_telemetry("Sync context (check, read-only per M-2)", skill="sys.sync")
+        return rc
 
     if getattr(args, "parallel", False):
         print("🚀 Запуск параллельной синхронизации фоновых компонентов (ThreadPoolExecutor)...")
@@ -484,22 +484,51 @@ def cmd_terminal(args: Any) -> int:
             auto_log_telemetry("AND_Terminal Web Console launch FAILED (missing server)", skill="sys.terminal")
             return 1
 
-    # Check if already running on port 8099
+    # M-X3 (audit 13.14): the port comes from the registry reader
+    # (port_map.json SSoT) — the five hardcoded port literals are gone;
+    # a missing allocation fails closed (a stale literal is the drift).
+    from and_os.lib.health_grid.port_registry import (
+        PortLookupError, primary_port)
+    try:
+        term_port = primary_port("and_terminal")
+    except PortLookupError as err:
+        print(f"[!] Порт-реестр: {err} — запуск AND_Terminal отменён.",
+              file=sys.stderr)
+        auto_log_telemetry("AND_Terminal Web Console launch FAILED "
+                           "(port registry)", skill="sys.terminal")
+        return 1
+
+    # Check if already running on the allocated port
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(0.3)
-    is_running = (sock.connect_ex(("127.0.0.1", 8099)) == 0)
+    is_running = (sock.connect_ex(("127.0.0.1", term_port)) == 0)
     sock.close()
 
     if is_running:
-        print("ℹ️ [AnD os] AND_Terminal уже запущен на http://127.0.0.1:8099")
+        print(f"ℹ️ [AnD os] AND_Terminal уже запущен на "
+              f"http://127.0.0.1:{term_port}")
     else:
-        print("🚀 [AnD os] Запуск AND_Terminal на порту 8099...")
+        print(f"🚀 [AnD os] Запуск AND_Terminal на порту {term_port}...")
         subprocess.Popen([sys.executable, server_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
 
-    open_res = subprocess.run([_require_binary("open"), "http://127.0.0.1:8099"])
+    open_res = subprocess.run(
+        [_require_binary("open"), f"http://127.0.0.1:{term_port}"])
+    if open_res.returncode != 0:
+        print(f"[!] Не удалось открыть браузер (rc={open_res.returncode}) — сервер может быть доступен вручную.", file=sys.stderr)
+
+    # M-7 (13.12 kernel audit): the rc reflected `open(1)` (the browser
+    # launcher), NOT server health — a dead server with a working browser
+    # returned 0 (false green). The verdict now comes from the port probe.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.settimeout(1.0)
+    server_up = (probe.connect_ex(("127.0.0.1", term_port)) == 0)
+    probe.close()
+    if not server_up:
+        print(f"[!] AND_Terminal: порт {term_port} НЕ отвечает после запуска.",
+              file=sys.stderr)
     auto_log_telemetry("AND_Terminal Web Console launch", skill="sys.terminal")
-    return open_res.returncode
+    return 0 if server_up else 1
 
 def cmd_vault(args: Any) -> None:
     """Шлюз безопасного взаимодействия с заметками Obsidian через mcp_vault_guard (Subsystem Delegation)."""
@@ -521,7 +550,7 @@ def main() -> None:
         # S-15 (26.11): announced fallback — a broken root_config must not
         # masquerade as a healthy version without operator signal.
         sys.stderr.write(f"[sys_cli:main] Notice: using fallback version ({err})\n")
-        current_ver = "1.7.0"
+        current_ver = "1.10.0"
 
     # UNIX Git-Style Fast-Path: If invoking a mapped subsystem command with --help or arguments,
     # register ONLY that targeted subsystem's parsers to bypass 59k function calls in monolithic argparse.
@@ -530,6 +559,7 @@ def main() -> None:
     if (os.getenv("SYS_CLI_FORCE_FALLBACK") != "1"
             and len(sys.argv) > 1 and not sys.argv[1].startswith("-")):
         first_cmd = sys.argv[1]
+        exec_started = False  # M-4: set once the subsystem's execute() begins
         try:
             from and_os.bin.cli_subsystems import get_subsystem
             sub_cls = get_subsystem(first_cmd)
@@ -554,12 +584,25 @@ def main() -> None:
                         # `vacuum --dry-runn` = real-deletion vector).
                         if f_unknown:
                             fast_p.error(f"unknown arguments: {' '.join(f_unknown)}")
+                        exec_started = True  # M-4: mutations begin HERE
                         ret = sub_cls.execute(f_args)
                         sys.exit(ret if isinstance(ret, int) else 0)
                 except SystemExit as se:
                     # If parse_known_args triggered --help or syntax error exit, honor it immediately
                     sys.exit(se.code)
         except Exception as e:
+            # M-4 (13.12 kernel audit): a subsystem that raised AFTER
+            # execute() began had ALREADY mutated — falling through to
+            # the monolithic parser would RE-EXECUTE the side-effecting
+            # command from scratch (double execution). Refuse the
+            # fallback once execution started; surface the failure.
+            if exec_started:
+                sys.stderr.write(
+                    f"[sys_cli:fast_path] ERROR: subsystem '{first_cmd}' "
+                    f"failed mid-execution ({type(e).__name__}: {e}) — "
+                    f"refusing monolithic re-execution (M-4 double-side-"
+                    f"effect guard); investigate before retrying.\n")
+                sys.exit(3)
             # Safe Fallback to monolithic parser if lazy fast-path throws any unexpected error
             sys.stderr.write(f"[sys_cli:fast_path] Notice: fallback to monolithic parser ({e})\n")
 
@@ -719,7 +762,7 @@ def main() -> None:
     p_init.add_argument("--json", action="store_true", help="Вывод в JSON")
 
     # Audit
-    p_audit = subparsers.add_parser("audit", help="Запуск векторного аудита системы AnD os v1.7.0")
+    p_audit = subparsers.add_parser("audit", help="Запуск векторного аудита системы AnD os v1.10.0")
     audit_mode = p_audit.add_mutually_exclusive_group()
     audit_mode.add_argument("--fix", action="store_true", help="Автоматически исправить дефекты")
     audit_mode.add_argument("--read-only", action="store_true", help="Проверка без телеметрии, кэша и байткода")
@@ -1084,7 +1127,11 @@ def main() -> None:
     p_rules.add_argument("action", choices=["compile", "verify", "status"], default="compile", nargs="?", help="Действие: compile или verify")
 
     p_hooks = subparsers.add_parser("hooks", help="Аппаратный аудит и статус жизненного цикла хуков (SessionStart, PreToolUse)")
-    p_hooks.add_argument("action", choices=["status", "verify", "test"], default="status", nargs="?", help="Действие: status, verify, test")
+    # M-5 (13.12 kernel audit): verify/test were STATUS NO-OPS (same
+    # static audit as status, different name) — the help no longer
+    # implies an active probe.
+    p_hooks.add_argument("action", choices=["status", "verify", "test"], default="status", nargs="?",
+                         help="Действие: status (синонимы verify/test — тот же статический аудит, активного пробирования нет)")
 
     p_ver = subparsers.add_parser("verify", help="8-фазный предкоммитный фильтр качества (синтаксис, типы, clean code, секреты, тесты, diff, память, правила)")
     p_ver.add_argument("paths", nargs="*", help="Файлы или каталоги для точечной верификации")
@@ -1193,6 +1240,12 @@ def main() -> None:
     p_hou = subparsers.add_parser("houdini", help="Houdini MCP bridge (fxhoudinimcp): status/check/call/sanitize/check-payload/capture/launch")
     p_hou.add_argument("extra_args", nargs=argparse.REMAINDER, help="Аргументы подкоманды houdini_bridge.py")
 
+    p_fetch = subparsers.add_parser("fetch", help="SmartFetch: lightweight TLS web fetcher with HTML-to-Markdown cleanup")
+    p_fetch.add_argument("extra_args", nargs=argparse.REMAINDER, help="Arguments for smart_fetch.py")
+
+    p_weeek = subparsers.add_parser("weeek", help="Weeek one-way task sync and cache status")
+    p_weeek.add_argument("extra_args", nargs=argparse.REMAINDER, help="Arguments for weeek_sync.py")
+
     args, unknown = parser.parse_known_args()
     if hasattr(args, "extra_args") and unknown:
         # passthrough commands (houdini & co.) own their trailing args
@@ -1251,6 +1304,17 @@ def main() -> None:
         # file leaves its protected zone).
         if os.path.commonpath([VAULT_ROOT, target_path]) != VAULT_ROOT:
             print(f"❌ Trash: источник вне Vault отклонён: {args.target}", file=sys.stderr)
+            sys.exit(1)
+        # K-H1 (13.12 kernel audit): the commonpath check above is LEXICAL
+        # (abspath) — a symlink INSIDE the vault pointing OUTSIDE
+        # (Nero/link -> ~/.ssh/id_rsa) passes it, then shutil.move relocates
+        # the REAL out-of-vault file (the exact S-11 attack the lexical check
+        # was meant to close). Mirror mcp_vault_guard._safe_resolve: realpath
+        # BOTH sides and re-check containment (symlink-escape guard).
+        _vault_real = os.path.realpath(VAULT_ROOT)
+        _target_real = os.path.realpath(target_path)
+        if _target_real != _vault_real and not _target_real.startswith(_vault_real + os.sep):
+            print(f"❌ Trash: источник разрешается ВНЕ Vault (symlink escape) — отклонён: {args.target}", file=sys.stderr)
             sys.exit(1)
         if not os.path.exists(target_path):
             print(f"❌ Файл не найден: {args.target}", file=sys.stderr)
@@ -1399,6 +1463,11 @@ def main() -> None:
             print(f"   • Манифест: {res['meta_file']}")
         else:
             print("Использование: sys_cli.py skeleton --ios <dir> <app_name>")
+            # M-8 (13.12 kernel audit, Rule #61): a usage error printed
+            # help and fell through to exit 0 — a false success for a
+            # command that did nothing. Exit 2 (consistent with M-3).
+            auto_log_telemetry("Project skeleton usage error (no scaffold)", skill="sys.skeleton")
+            sys.exit(2)
         auto_log_telemetry("Project skeleton scaffolding", skill="sys.skeleton")
     elif args.command == "codemap":
         import importlib.util
@@ -1432,8 +1501,24 @@ def main() -> None:
         # actually registered in the config — file existence alone is
         # explicitly NOT sufficient (the old audit printed false green).
         import json as _json
-        GATE_ISLANDS = ("Nero", "Product", "Story", "Ta-Bu", "Book",
-                        "Clippings", "Industry", "Tasks", "Studio")
+        # W-PATH-AUDIT-1211 R-EN3: derive the gate set from the canonical
+        # islands_registry.json SSoT — the hardcoded 9-island tuple missed
+        # CG_core+Tags (audit counted 36/44 island-ask rules; deleting those
+        # 8 would have kept the audit green). Fallback = static 11-tuple.
+        GATE_ISLANDS_FALLBACK = ("Nero", "Product", "Story", "Ta-Bu", "Book",
+                                 "Clippings", "Industry", "Tasks", "Studio",
+                                 "CG_core", "Tags")
+        try:
+            with open(os.path.join(VAULT_ROOT, "and_os", "etc",
+                                   "islands_registry.json"),
+                      encoding="utf-8") as _reg_fh:
+                _reg = _json.load(_reg_fh)
+            _protected = tuple(i["dir"] for i in _reg.get("islands", [])
+                               if isinstance(i, dict)
+                               and i.get("guard_intent") == "protected")
+            GATE_ISLANDS = _protected or GATE_ISLANDS_FALLBACK
+        except (OSError, ValueError, KeyError, TypeError):
+            GATE_ISLANDS = GATE_ISLANDS_FALLBACK
         oc_global = OPENCODE_GLOBAL_CONFIG
         oc_home = OPENCODE_HOME_CONFIG
 
@@ -1502,7 +1587,7 @@ def main() -> None:
         sg_ok = os.path.exists(session_gate) and os.access(session_gate, os.X_OK)
 
         print("┌─────────────────────────────────────────────────────────────┐")
-        print("│  ⚡ AnD os v1.7.0 Hardware Lifecycle Hooks Status          │")
+        print("│  ⚡ AnD os v1.10.0 Hardware Lifecycle Hooks Status          │")
         print("├─────────────────────────────────────────────────────────────┤")
         print(f"│  1. OpenCode native gate (Rule #19)")
         print(f"│     • Status          : {'🟢 ACTIVE' if gate_active else '🔴 INACTIVE'}")
@@ -1512,7 +1597,7 @@ def main() -> None:
               + (f"  ({h_err})" if h_err else ""))
         print("│     • Permission table: "
               + ("⚠️ EDIT BYPASS (" + ", ".join(g[2] for g in oc_edit_bypass) + ")"
-                 if oc_edit_bypass else "🟢 no broad `edit *` grants"))
+                 if oc_edit_bypass else "🟢 no wildcard `edit` grants"))
         print("├─────────────────────────────────────────────────────────────┤")
         print(f"│  2. SessionStart hook (session_gate.py)")
         print(f"│     • Present/executable : {'🟢 YES' if sg_ok else '🔴 NO'}")
@@ -1524,6 +1609,12 @@ def main() -> None:
             overall = "🟢 ENFORCED" if gate_active else "🔴 NOT ENFORCED (prompt-only)"
         print(f"│  Overall Rule #19 mechanical gate : {overall}")
         print("└─────────────────────────────────────────────────────────────┘")
+        # M-5 (13.12 kernel audit): the verify/test aliases ran the SAME
+        # static audit as status — say so explicitly instead of letting
+        # the action name imply an active probe that never happened.
+        if args.action in ("verify", "test"):
+            print(f"[hooks:{args.action}] Примечание: выполнить активное пробирование хуков нельзя — "
+                  f"выполнен тот же статический аудит, что и 'status' (документированное ограничение).")
         auto_log_telemetry(f"Hooks audit action: {args.action}", skill="sys.hooks")
         sys.exit(0 if gate_active else 1)
     elif args.command == "verify":
@@ -1827,6 +1918,14 @@ def main() -> None:
         sys.exit(run_child("houdini_bridge.py", hou_args,
                            telemetry_task=f"Houdini bridge: {hou_args[0] if hou_args else 'status'}",
                            telemetry_skill="houdini-bridge", no_bytecode=True))
+    elif args.command == "fetch":
+        fetch_args = list(getattr(args, "extra_args", []) or [])
+        target_script = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "net", "smart_fetch.py")
+        sys.exit(subprocess.call([sys.executable, "-B", target_script] + fetch_args))
+    elif args.command == "weeek":
+        weeek_args = list(getattr(args, "extra_args", []) or [])
+        target_script = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "tasks", "weeek_sync.py")
+        sys.exit(subprocess.call([sys.executable, "-B", target_script] + weeek_args))
     elif args.command == "reverse":
         from and_os.lib.rea_engine import REAEngine
         engine = REAEngine(token_limit=args.token_limit)
@@ -1895,6 +1994,15 @@ def main() -> None:
             _emit(res.get("data", res))
     else:
         parser.print_help()
+        # M-3 (13.12 kernel audit, Rule #61): reaching this else WITH a
+        # command specified means the command has a parser but NO monolithic
+        # handler (the dead-command class: eval/tdd/sec-audit/bootstrap in
+        # fallback mode) — print_help + exit 0 was a FALSE SUCCESS (a
+        # security scanner invoked via the fallback "succeeded" while doing
+        # nothing). Exit 2 for a specified-but-unhandled command; bare help
+        # (no command) stays exit 0.
+        if getattr(args, "command", None):
+            sys.exit(2)
 
 if __name__ == "__main__":
     main()

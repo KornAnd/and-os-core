@@ -1,10 +1,10 @@
 ---
 name: system-architect
 description: "Use when bootstrapping new software projects, web services, games, 3D pipelines, or core modules. Enforces Spec-Before-Code, C4/ADR design docs, and runnable skeletons. (deconstructing existing foreign codebases is reverse-engineer-anything)"
-version: "1.3.1"
+version: "1.4.0"
 lifecycle: ACTIVE
 ttl: STATIC
-reviewed: 2026-12-04
+reviewed: 2026-12-13
 domain: system
 island: 8
 context_tier: STRATEGIC

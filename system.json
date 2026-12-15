@@ -2,12 +2,12 @@
   "$schema": "and-os-root-projection/v1",
   "root_marker": true,
   "canonical_manifest": "and_os/etc/system.json",
-  "canonical_sha256": "c2f56d777d65076c163fb25377ab28e185401fa9c135b306d9fcd7c5e8a2cca7",
-  "generated_at": "2026-12-04T22:46:40",
+  "canonical_sha256": "bda8104e028d3dc9ba992a14ceeeda0d193843901f92aaf4d78ce398486f9590",
+  "generated_at": "2026-12-14T22:51:31",
   "generated_by": "and_os/bin/manifest_projector.py",
   "manifestVersion": "1.0.0",
   "name": "AnD os",
-  "version": "1.7.0",
+  "version": "1.10.0",
   "status": "PRODUCTION_RELEASE",
-  "rulesCount": 87
+  "rulesCount": 91
 }

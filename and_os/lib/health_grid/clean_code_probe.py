@@ -31,7 +31,7 @@ import json
 import sys
 from typing import Dict, Any, List, Tuple
 
-from and_os.lib.health_grid import BaseProbeResult
+from and_os.lib.health_grid._base import BaseProbeResult
 
 # Directories that never contain audited production code
 IGNORE_DIRS = {

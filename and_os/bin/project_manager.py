@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-project_manager.py — Universal Project & App Onboarding Dispatcher for AnD os v1.7.0.
+project_manager.py — Universal Project & App Onboarding Dispatcher for AnD os v1.10.0.
 Automatically registers new projects in Nero/pulsar (Island 7) or Nero/xcode (Island 9).
 
 Features:
@@ -125,7 +125,11 @@ def register_xcode_project(
 
     tags_yaml = "\n".join([f"  - {t}" for t in tags_list])
     now_str = datetime.now().strftime("%Y-%m-%d")
-    src = source_path or f"./xcode/{name}"
+    # F-M5 (13.12 system audit): the xcode source path was hardcoded
+    # ~. XCODE_ROOT env override + home-relative canonical.
+    src = source_path or os.path.join(
+        os.getenv("XCODE_ROOT")
+        or os.path.expanduser("./xcode"), name)
 
     content = f"""---
 title: "{name}"

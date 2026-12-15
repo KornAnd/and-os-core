@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 system_tools_map.py — The Automatic Generator of the Unified System Passport of the Toolkit and the Runtimes (Toolchain & Runtime Engine).
-The principle: the Zero-Token Routing Map, the Think in Code (Rule #16), the regulation of the execution environments of the AnD os v1.7.0.
+The principle: the Zero-Token Routing Map, the Think in Code (Rule #16), the regulation of the execution environments of the AnD os v1.10.0.
 
 Purpose:
   1. Scans the runtimes of the OS: Python (the version, the path, the installed packages), Node.js, Git, the OS Architecture.
@@ -326,7 +326,7 @@ tags:
 created: {toolchain_data['updated_at']}
 ---
 
-# 🛠️ SYSTEM TOOLCHAIN — Runtime Standard & Toolchain Specification AnD os v1.7.0
+# 🛠️ SYSTEM TOOLCHAIN — Runtime Standard & Toolchain Specification AnD os v1.10.0
 
 > **Specification for AI Agents and Developers:** Canonical specification of programming language versions, installed libraries, {len(scripts_info)} core scripts, and {len(skills_info)} active skills.  
 > **Automated Refresh:** `python3 and_os/bin/sys_cli.py env` or `python3 and_os/bin/system_tools_map.py --build`

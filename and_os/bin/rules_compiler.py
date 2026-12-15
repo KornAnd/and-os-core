@@ -51,7 +51,10 @@ CG_TARGET_JSON = os.path.join(VAULT_ROOT, "and_os", "opt", "apps", "cg_workspace
 
 # Session-start injection budget (finding C1, approved 11.11): the index is
 # injected into every session, so its byte size is a hard contract.
-SIZE_BUDGET_BYTES = 6 * 1024
+SIZE_BUDGET_BYTES = 7 * 1024  # the operator GO 09.12 (W-SYSTEM-DEEP-AUDIT-0912 s6):
+# 6144 -> 7168 - the #0.5 fallback-ladder clause (the legit 09.12 rule change,
+# immunity-gate verified) grew the index to 5902 B (96% > the 95% headroom);
+# the headroom test conditions the raise on the operator GO (Rule #41) - GIVEN.
 
 # CG satellite budget (C13 F3): the sub-core capsule contract is a ~500-token
 # fast index loaded on every CG task. 3 KB ~= 750 tokens max with headroom;

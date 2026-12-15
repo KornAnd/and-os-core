@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 video_harness.py — Autonomous technical QC validator for video and passes (Video E2E Harness).
-AnD os v1.7.0 — Island 7 & 5 (Pulsar & CG Production).
+AnD os v1.10.0 — Island 7 & 5 (Pulsar & CG Production).
 
 Provides end-to-end technical control of shot pipeline artifacts:
 1. Validation of raw playblasts (Blender Viewport Playblast) and depth video passes.

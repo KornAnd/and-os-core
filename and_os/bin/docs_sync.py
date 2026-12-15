@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-docs_sync.py - Automatic Runbook and Documentation Synchronizer for AnD os v1.7.0.
+docs_sync.py - Automatic Runbook and Documentation Synchronizer for AnD os v1.10.0.
 Parses SSOT configurations (system.json, sys_cli.py, root_config.py) and generates:
   - and_os/docs/RUNBOOK.md (Production operations manual & CLI command directory)
   - Validates sync between documentation tables and codebase

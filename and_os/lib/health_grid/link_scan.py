@@ -1,6 +1,6 @@
 """
 link_scan.py — Deterministic vault-wide wikilink integrity scanner.
-AnD os v1.7.0 (R-2, 20.11: closes the dead-link gate-coverage gap found
+AnD os v1.10.0 (R-2, 20.11: closes the dead-link gate-coverage gap found
 by the Agent Journey Efficiency Audit — the Grid reported 10/10 while
 wikilinks in active docs pointed at moved/removed targets).
 
@@ -74,6 +74,19 @@ HISTORICAL_PREFIXES = (
 )
 HISTORICAL_NAME_PREFIXES = ("telemetry_archive",)
 
+# E-M3 (13.12 system audit): INDEX/registry files inside a historical zone
+# are LIVE navigation surfaces, not point-in-time records. audits.md (the
+# audit registry) and its CONTEXT.md (the map) must be link-gated like any
+# live file — the 29 dead registry links in audits.md stayed invisible for
+# weeks precisely because the whole and_os/var/audits/ zone was classified
+# historical (broken links there warn, never fail). The dead links were
+# cascade-converted to the plain-text compacted pattern in the same wave;
+# this exclusion keeps the registry honest going forward.
+HISTORICAL_ZONE_INDEX_EXEMPT = {
+    "and_os/var/audits/audits.md",
+    "and_os/var/audits/CONTEXT.md",
+}
+
 # Template placeholders / documentation examples that look like wikilinks
 # but are syntax illustrations, never navigation targets (Rule #55 example
 # in rules.md, clipping-finder path pattern, stem-collision note example).
@@ -111,7 +124,7 @@ MACHINE_ARTIFACTS = {"and_os/var/session_error_digest.md"}
 
 # Bump whenever scan semantics change: the fingerprint carries it, so a
 # code change can never serve a stale cache written by the old logic.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def _is_compact_zone_target(target: str) -> bool:
@@ -125,6 +138,9 @@ def _is_compact_zone_target(target: str) -> bool:
 
 
 def is_historical(rel_path: str) -> bool:
+    # E-M3: index/registry files are live navigation, never historical.
+    if rel_path in HISTORICAL_ZONE_INDEX_EXEMPT:
+        return False
     return any(rel_path.startswith(p) for p in HISTORICAL_PREFIXES) or any(
         os.path.basename(rel_path).startswith(p) for p in HISTORICAL_NAME_PREFIXES)
 

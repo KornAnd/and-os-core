@@ -319,6 +319,15 @@ def _metrics_for(rows_in_window):
             continue
         tasks.append({"route": f[4], "ctx": f[5], "iter": it, "rework": rw,
                       "result": f[8], "mode": f[1]})
+    # m4b recall events (10.12 W-SYSTEM-HARDENING m4-metric): the r4
+    # Pre-flight Recall hook logs each recall as an invoke-type row
+    # (skill="memory", task="Pre-flight recall"). Counted over ALL rows
+    # (recall is an invoke, not a task-type row) — this is the MEASURABLE
+    # knowledge-reuse signal; m4 (task result=="reused") stays as-is
+    # (test-pinned, an uninstrumented task-outcome field — see the m4 note).
+    recall_events = sum(
+        1 for _cls, _d, f in rows_in_window
+        if len(f) > 3 and f[2] == "memory" and f[3] == "Pre-flight recall")
     n = len(tasks)
     if n == 0:
         return {
@@ -326,6 +335,7 @@ def _metrics_for(rows_in_window):
             "m1_first_pass": None, "m2_routing": None,
             "m2_routing_detail": {"ok": 0, "manual": 0, "missed": 0, "other": 0},
             "m3_context_eff": None, "m4_reuse": None,
+            "m4b_recall_events": recall_events,
             "m7_iterations": {"mean": None, "median": None, "p95": None},
             "m11_target_mix": None,
         }, bad_numeric
@@ -345,7 +355,21 @@ def _metrics_for(rows_in_window):
         "m2_routing": detail["ok"] / n,
         "m2_routing_detail": detail,
         "m3_context_eff": (adequate / len(budget_rows)) if budget_rows else None,
+        # m4 (10.12 W-SYSTEM-HARDENING A1, documented): counts task-type rows
+        # with result=="reused" — a TASK-LEVEL reuse-outcome signal NO workflow
+        # writes (subjective: "did this task reuse knowledge?"), so m4 reads ~0%
+        # on real data. A DEAD-FIELD artifact, NOT "reuse is not happening": the
+        # real reuse mechanism is the dev_flow r4 Pre-flight Recall hook, whose
+        # recalls are counted by m4b below. Redefining m4 itself would break
+        # test_m1_m4_rework_and_reused (semantics pinned) — so recall is measured
+        # as the separate m4b metric.
         "m4_reuse": sum(1 for t in tasks if t["result"] == "reused") / n,
+        # m4b (10.12 W-SYSTEM-HARDENING): recall events — the MEASURABLE
+        # knowledge-reuse signal (the r4 hook logs each Pre-flight recall as an
+        # invoke-type skill="memory" row; counted over ALL rows in _metrics_for).
+        # This is the "proper recall metric" the m4 dead-field note deferred —
+        # now realized as a separate metric, m4 (test-pinned) untouched.
+        "m4b_recall_events": recall_events,
         "m7_iterations": {
             "mean": sum(iters) / n,
             "median": _median(iters),

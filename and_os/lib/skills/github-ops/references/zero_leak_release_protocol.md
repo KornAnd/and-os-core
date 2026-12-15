@@ -30,7 +30,8 @@ Before any code is committed or published, the export pipeline must guarantee **
    - External workspace links (`WORK/pulsar`, `WORK/xcode`) $\to$ `./pulsar`, `./xcode`.
    - Personal cloud volume paths (`./WORK/*`) $\to$ `./pulsar`, `./xcode`, `./WORK` (tilde forms included; catch-all $\to$ `ExternalDrive`).
 2. **Identifier Sanitization (AST Cleanliness):**
-   - Personal names ("System Architect", "System Architect") $\to$ `"System Architect"`.
+   - Personal names ("System Architect", "System Architect") $\to$ `"System Architect"`; standalone first name ("the operator", "оператор", "оператор") $\to$ `"the owner"` (full name takes precedence).
+   - NDA project codenames ("Mars", "Марс") $\to$ `"Project A"`; ("Kot", "Кот") $\to$ `"Project B"`.
    - Studio references ("Studio", "Studio") $\to$ `"Studio"`.
    - Health trackers ("telemetry_sync", "телеметрия") $\to$ `"telemetry_sync"` (valid Python variable identifiers with underscores, not hyphens).
    - Local workstation hostnames (`<your-hostname>.local`) $\to$ placeholder `<your-hostname>.local` in any documentation.
@@ -95,8 +96,8 @@ git diff --cached --name-status   # classify A/M/D/R and read to the user (paylo
 
 ### Step 6a: Clean Git Packaging & Author Metadata Neutralization
 ```bash
-git config user.name "System Architect"
-git config user.email "noreply@github.com"
+git config user.name "<your name>"
+git config user.email "<your-identity>@users.noreply.github.com"
 git commit -m "feat(core): <version> — <scope summary>"
 ```
 *Verification Checks:* `git status --porcelain` completely empty (Zero untracked/dirty files); committed-tree artifact scan = 0 (`.pyc` / `__pycache__` / `*.db` / `events.jsonl` / `and_os/var/`).

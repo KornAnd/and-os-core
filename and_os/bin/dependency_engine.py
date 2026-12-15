@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 dependency_engine.py — Unified System Dependency Analyzer & Cascade Synchronizer.
-AnD os v1.7.0 (Pillar II & VI: Full Information Dependency & Automatic Propagation Gate).
+AnD os v1.10.0 (Pillar II & VI: Full Information Dependency & Automatic Propagation Gate).
 
 Purpose:
 1. The building of the full graph of the informational and the functional dependencies (Directed Dependency Graph):
@@ -395,7 +395,7 @@ def main() -> None:
         if args.json:
             print(json.dumps(scan, indent=2, ensure_ascii=False))
         else:
-            print("=== 🕸️ AnD os v1.7.0 DEPENDENCY ANALYSIS ===")
+            print("=== 🕸️ AnD os v1.10.0 DEPENDENCY ANALYSIS ===")
             print(f"📦 The managed key nodes: {scan['total_managed_nodes']}")
             print(f"⚡ The active skills: {scan['active_skills_count']}")
             print(f"📁 The CONTEXT.md navigators: {scan['contexts_count']}")

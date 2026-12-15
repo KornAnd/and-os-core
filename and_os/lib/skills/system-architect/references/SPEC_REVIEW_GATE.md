@@ -42,6 +42,33 @@ Independence is achieved by **context isolation, not trust**:
 | 9 | Runtime Hygiene | 12-factor config, graceful shutdown, `/healthz` + `/readyz`, idempotency where state is written |
 | 10 | Zero Secrets / Zero Host Coupling | No hardcoded secrets, no machine paths; project `AGENTS.md` anchor ≤ 300 tokens |
 
+## 4.1 Hallucination-Resistant Verification (added 13.12)
+
+The gate's job is not only to check the spec — it is to catch FABRICATED
+capabilities before code exists. Three practices (synthesis of an external
+survey 13.12: github/awesome-copilot `doublecheck`, zhichao1208/reduce-hallucination,
+oborchers/fractional-cto `hallucination-prevention`, vectara `hallucination-and-eval`;
+the motivating incident is IN-HOUSE: the 13.12 code-work gate caught a fabricated
+`task_verify_cli.py` citation — a frozen no-op stub presented as live infrastructure):
+
+1. **Citation-span verification** — every tool / file / path / symbol / CLI
+   flag the spec cites must be PHYSICALLY confirmed to exist at gate time
+   (file exists · symbol greps · command runs --help). An unverifiable cited
+   capability = a FAIL of criterion #2, no exceptions. Plausibility is not
+   evidence.
+2. **Adversarial pass** — the reviewer actively hunts hallucination patterns
+   (confident references to nonexistent symbols, plausible-but-fake flags,
+   invented version numbers, "used by" claims) instead of only confirming
+   that evidence is present. A spec with zero adversarial findings still gets
+   the pass; the pass is the behavior, not the result.
+3. **Groundedness ≠ truth** — "supported by the cited source" is NOT "correct".
+   Citation verification proves EXISTENCE, not semantic accuracy: semantic
+   claims need independent confirmation (execution / measurement / a second
+   reader), never acceptance because they read well.
+
+The rubric stays 10x1 (Anti-Gaming Invariant §6) — this section is the
+VERIFICATION PROTOCOL applied during criterion #2, not a new criterion.
+
 ## 5. Verdict Format (fixed)
 
 The reviewer returns exactly:

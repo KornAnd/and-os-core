@@ -31,8 +31,15 @@ PROC_STAT_PATH = os.path.join(VAULT_ROOT, "and_os/var/proc/pulsar.stat")
 # Rule #71 (Vault Purity): shared VFS index lives in the system home.
 DB_PATH = os.path.join(os.path.expanduser("~/.and_os"), "var", "vfs_state.db")
 
+# Audit H-8 gate side-effect (13.14): the skip entry naming the
+# operator's personal test directory (removed here; the directory is
+# gone from every reachable workspace) was dead weight, and a personal
+# name in a shipped kernel file now trips the consolidated substring
+# gate (the pre-fix word-bound form missed it because "_" is a word
+# char). The same literal survives in opt/terminal and one spec doc —
+# neighbor territory, reported not touched.
 IGNORED_DIRS = {
-    "docs", "shared", "ANDREY_OS_TEST", "Nero", "cache", "output", 
+    "docs", "shared", "Nero", "cache", "output", 
     "scripts", "__pycache__", "venv", ".venv", ".git", ".opencode"
 }
 

@@ -50,6 +50,14 @@ CTX_BUDGET = {
     "SYSTEM": {"min", "work", "compressed"},
 }
 
+# Telemetry route/result enums — MIRROR of telemetry_logger.ROUTES/RESULTS
+# (the writer's validation). The kernel backstop catches MANUAL writes that
+# bypass telemetry_logger (the agent_live_map class: stray pipes, bad ctx,
+# and invalid route/result). Pinned in sync by test_telemetry_sentinel_1212.
+# 'unrecorded' = the honest Stage-2 sentinel (not assessed).
+ROUTE_ENUM = {"ok", "manual", "missed", "unrecorded"}
+RESULT_ENUM = {"new", "reused", "unrecorded"}
+
 
 def parse_rule_sections(rules_text: str) -> Dict[str, str]:
     """Map rule number -> full section text (heading to next heading)."""
@@ -198,6 +206,29 @@ def telemetry_ctx_findings(telemetry_text: str, strict_from: str) -> Tuple[List[
                 errors.append(message)
             else:
                 warnings.append(message + " (pre-enforcement, advisory)")
+        # route/result enum backstop (Stage-3 cross-session hardening,
+        # 12.12): catches MANUAL writes that bypass telemetry_logger with an
+        # invalid route/result (the agent_live_map class). Only when the
+        # field count is exactly 12 (else the positions are untrustworthy —
+        # the field-count error above already flags that row).
+        if len(parts) == 12:
+            route, result = parts[4], parts[8]
+            if route not in ROUTE_ENUM:
+                message = (f"telemetry L{line_no} [{date}] route='{route}' "
+                           f"not in enum {sorted(ROUTE_ENUM)} — manual write "
+                           f"bypassing telemetry_logger?")
+                if date >= strict_from:
+                    errors.append(message)
+                else:
+                    warnings.append(message + " (pre-enforcement, advisory)")
+            if result not in RESULT_ENUM:
+                message = (f"telemetry L{line_no} [{date}] result='{result}' "
+                           f"not in enum {sorted(RESULT_ENUM)} — manual write "
+                           f"bypassing telemetry_logger?")
+                if date >= strict_from:
+                    errors.append(message)
+                else:
+                    warnings.append(message + " (pre-enforcement, advisory)")
         allowed = CTX_BUDGET.get(mode)
         if allowed is None:
             continue

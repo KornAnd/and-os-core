@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 task_verify_cli.py — R3 Executable-Done CLI (task-graph verify contracts).
-Part of AnD os v1.7.0 (and_os/bin/).
+Part of AnD os v1.10.0 (and_os/bin/).
 
 The R3 mechanism (guide-analysis 22.11): a P0/P1 task cannot be completed
 without a verified contract - a registered verify_cmd that ran green and

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-backup_engine.py — Enterprise Backup Engine for AnD os v1.7.0.
+backup_engine.py — Enterprise Backup Engine for AnD os v1.10.0.
 Features:
   - 100% Full Obsidian Vault backup (All knowledge domains, configs, core).
   - Cross-Platform & Cloud-Ready universal ZIP format (Deflated level 6, Bit 11 UTF-8).
@@ -41,7 +41,18 @@ elif _default_vault.exists():
 else:
     VAULT_ROOT = ENGINE_DIR.parent.parent.resolve()
 
-TARGET_BACKUP_DIR = Path("~/ExternalDrive/WORK/Backups/Obsidian_Vault")
+# M-M7 (audit 13.14): the collision-safe relocation primitive — the
+# bare shutil.move here silently replaced an existing archive occupant.
+if str(VAULT_ROOT / "and_os" / "lib") not in sys.path:
+    sys.path.insert(0, str(VAULT_ROOT / "and_os" / "lib"))
+from var_compaction import relocate_to_trash  # noqa: E402
+
+# F-M1 (13.12 system audit): the backup target was a hardcoded
+# ~ path (host state). Now: AND_BACKUP_DIR env override +
+# the canonical home mount (Path.home(), no username) — mirrors the
+# VAULT_ROOT env-override pattern already in this file.
+TARGET_BACKUP_DIR = Path(os.getenv("AND_BACKUP_DIR")
+                         or Path.home() / "ExternalDrive/WORK/Backups/Obsidian_Vault")
 LOG_FILE = VAULT_ROOT / "and_os" / "var" / "log" / "backup.jsonl"
 STATE_FILE = VAULT_ROOT / "and_os" / "var" / "backup_state.json"
 LOCK_FILE = Path("/tmp/and_os_backup.lock")
@@ -84,7 +95,10 @@ def _relocate_old_backup_archives(log_dir: Path) -> None:
             continue
         try:
             BACKUP_LOG_RELOCATE_DIR.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(log_dir / name), str(BACKUP_LOG_RELOCATE_DIR / name))
+            # M-M7: collision-safe (a fixed month name must never
+            # silently replace the archived copy).
+            relocate_to_trash(str(log_dir / name),
+                              str(BACKUP_LOG_RELOCATE_DIR))
         except OSError as err:
             sys.stderr.write(f"[backup_engine] archive relocation failed: {name}: {err}\n")
 
@@ -162,7 +176,12 @@ def calculate_sha256(filepath: Path) -> str:
 
 def preflight_check() -> tuple[bool, str]:
     """Execute pre-flight safety gates."""
-    target_work = Path("~/ExternalDrive/WORK")
+    # F-M1: probe the backup target's mount (derived from the target, not
+    # hardcoded). For the canonical layout parents[1] is the WORK mount;
+    # guarded against a shallow custom AND_BACKUP_DIR.
+    target_work = (TARGET_BACKUP_DIR.parents[1]
+                   if len(TARGET_BACKUP_DIR.parents) >= 2
+                   else TARGET_BACKUP_DIR)
     if not target_work.exists() or not os.access(target_work, os.W_OK):
         return False, "Target backup path /WORK is not mounted or not writable."
     
@@ -200,6 +219,21 @@ def should_exclude(rel_path: Path) -> bool:
 
 def enforce_quota(target_dir: Path) -> list[str]:
     """Prune oldest backups strictly when total size exceeds 5.0 GB."""
+    # M-M6 (audit 13.14): orphan-checksum sweep — a .sha256 whose
+    # archive is gone points nowhere and was never pruned (the audit
+    # noted the leak). Same registered deletion channel as the quota
+    # itself (R4-BACKUP-1), logged per removal.
+    for sha_file in target_dir.glob("vault_*.sha256"):
+        stem = sha_file.name[: -len(".sha256")]
+        if not ((target_dir / f"{stem}.zip").exists()
+                or (target_dir / f"{stem}.tar.gz").exists()):
+            try:
+                sha_file.unlink()
+                log_event("SHA_ORPHAN_PRUNED", {"file": sha_file.name})
+            except OSError as err:
+                log_event("SHA_ORPHAN_PRUNE_ERROR",
+                          {"file": sha_file.name, "error": str(err)})
+
     pruned = []
     while True:
         archives = sorted(
@@ -261,15 +295,42 @@ def run_backup() -> dict:
     """Run full atomic vault backup with universal ZIP format and 5GB quota."""
     start_time = time.time()
     
-    # Check Lock
-    if LOCK_FILE.exists():
+    # E-F13 (audit 13.14): ATOMIC lock acquisition — the pre-fix
+    # check-then-write (exists() then write_text) had a race window
+    # where TWO processes could pass the check and both proceed.
+    # O_EXCL creation is atomic; the loser aborts honestly. A stale
+    # lock (>1h, a crashed holder) is still stolen — but the steal is
+    # unlink+O_EXCL-retry, never a blind overwrite. (The /tmp location
+    # stays: relocating it needs a var_retention registration and that
+    # file is neighbor-dirty — reported, deferred.)
+    acquired = False
+    try:
+        _lfd = os.open(str(LOCK_FILE),
+                       os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(_lfd, "w") as _lf:
+            _lf.write(str(os.getpid()))
+        acquired = True
+    except FileExistsError:
+        pass
+    if not acquired:
         try:
             lock_age = time.time() - LOCK_FILE.stat().st_mtime
-            if lock_age < 3600:
-                return {"status": "ABORTED", "reason": "Another backup process is currently running."}
         except OSError as e:
             sys.stderr.write(f"[backup_engine] Warning checking lock file: {e}\n")
-    LOCK_FILE.write_text(str(os.getpid()))
+            return {"status": "ABORTED", "reason": f"Lock state unknown: {e}"}
+        if lock_age < 3600:
+            return {"status": "ABORTED",
+                    "reason": "Another backup process is currently running."}
+        try:
+            LOCK_FILE.unlink(missing_ok=True)
+            _lfd = os.open(str(LOCK_FILE),
+                           os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(_lfd, "w") as _lf:
+                _lf.write(str(os.getpid()))
+        except OSError as e:
+            sys.stderr.write(
+                f"[backup_engine] Warning stealing the stale lock: {e}\n")
+            return {"status": "ABORTED", "reason": "Stale lock, steal failed."}
 
     try:
         ok, msg = preflight_check()
@@ -349,6 +410,29 @@ def run_backup() -> dict:
         if not is_valid:
             temp_archive_path.unlink(missing_ok=True)
             raise ValueError(f"Self-Audit Verification Failed: {audit_msg}")
+
+        # M-M6 (audit 13.14): content-thin sanity floor — CRC-valid is
+        # not healthy. A degraded FS walk (member-count collapse) used
+        # to PROMOTE and then let the quota FIFO EVICT the good
+        # backups. A new archive with <80% of the newest healthy
+        # predecessor's member count is refused (the old backup stays;
+        # loud failure). Non-zip predecessors (tar.gz) and the first
+        # backup have no floor — verify_archive is zip-only by design.
+        prev_archives = sorted(
+            [p for p in TARGET_BACKUP_DIR.glob("vault_*")
+             if (p.name.endswith(".zip") or p.name.endswith(".tar.gz"))
+             and p.resolve() != temp_archive_path.resolve()],
+            key=lambda p: p.stat().st_mtime)
+        if prev_archives and total_verified > 0:
+            prev_ok, _prev_msg, prev_members = verify_archive(prev_archives[-1])
+            if prev_ok and prev_members > 0 \
+                    and total_verified < 0.8 * prev_members:
+                temp_archive_path.unlink(missing_ok=True)
+                raise ValueError(
+                    f"Content-thin floor: the new archive holds "
+                    f"{total_verified} members vs {prev_members} in the "
+                    f"newest healthy predecessor (<80%) — promotion "
+                    f"refused; a degraded FS walk is suspected")
 
         checksum = calculate_sha256(temp_archive_path)
         sha_path.write_text(f"{checksum}  {final_filename}\n", encoding="utf-8")

@@ -11,7 +11,9 @@ the newest KEEP_N entry lines in the journal and archives the older
 a no-op. A --dry-run reports what would happen without writing anything.
 
 The frontmatter/title header and the [[CONTEXT|...]] footer are preserved
-verbatim. Only the entry lines are moved.
+verbatim. Only the entry lines are moved. The monthly archive itself carries
+a permanent parent-dir nav footer (ARCHIVE_NAV_FOOTER) at its very end
+(re-appended after every accumulated block, never duplicated).
 """
 
 import argparse
@@ -26,6 +28,12 @@ ENTRY_RE = re.compile(r"^- \d{4}-\d{2}-\d{2} \|")
 DEFAULT_KEEP_N = 300
 JOURNAL_REL = os.path.join("and_os", "lib", "skills", "telemetry.md")
 ARCHIVE_DIR_REL = os.path.join("and_os", "var")
+# 14.12 (the operator rule): every telemetry file links its parent directory
+# automatically and permanently. Monthly archives live in and_os/var/ (no
+# var/CONTEXT.md exists), so the nav footer targets and_os/CONTEXT.md -
+# same convention as the existing [[and_os/CONTEXT|...]] footers. Cyrillic
+# display text is written as \u escapes to keep this source ASCII (Ring 2).
+ARCHIVE_NAV_FOOTER = "[[and_os/CONTEXT|\u2190 \u041d\u0430\u0432\u0435\u0440\u0445]]"
 # 17.11 (Rule #72, data-growth bounding): the monthly archive files are
 # themselves a growing channel. Keep the newest ARCHIVE_RETAIN_MONTHS in the
 # Vault; older ones are relocated to the system home (outside the Vault and
@@ -34,6 +42,15 @@ ARCHIVE_RETAIN_MONTHS = 12
 ARCHIVE_RELOCATE_DIR = os.path.join(
     os.path.expanduser("~"), ".and_os", "var", "archive", "telemetry")
 ARCHIVE_NAME_RE = re.compile(r"^telemetry_archive_(\d{4})(\d{2})\.md$")
+
+# M-M7 (audit 13.14): the collision-safe relocation primitive — the
+# bare shutil.move here silently replaced an existing monthly archive
+# of the same name (the fixed-name overwrite family).
+_LIB = os.path.abspath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+from var_compaction import relocate_to_trash  # noqa: E402
 
 
 def run_month_stamp() -> str:
@@ -58,7 +75,11 @@ def _archive_content(archive_path: str, archived_lines, run_month: str) -> str:
     block = "\n\n".join(archived_lines) + "\n"
     if os.path.exists(archive_path):
         existing = open(archive_path, encoding="utf-8").read().rstrip("\n")
-        return existing + "\n\n" + block
+        # The nav footer lives at the VERY END (14.12 rule): strip the
+        # trailing copy so appended blocks do not bury or duplicate it.
+        if existing.endswith(ARCHIVE_NAV_FOOTER):
+            existing = existing[: -len(ARCHIVE_NAV_FOOTER)].rstrip("\n")
+        return existing + "\n\n" + block + "\n" + ARCHIVE_NAV_FOOTER + "\n"
     header = (
         "---\n"
         "tags:\n"
@@ -70,7 +91,7 @@ def _archive_content(archive_path: str, archived_lines, run_month: str) -> str:
         "# Telemetry Archive - {rm}\n"
         "\n"
     ).format(y=run_month[:4], m=run_month[4:], rm=run_month)
-    return header + block
+    return header + block + "\n" + ARCHIVE_NAV_FOOTER + "\n"
 
 
 def retain_archives(archive_dir: str, retain_months: int = ARCHIVE_RETAIN_MONTHS,
@@ -99,8 +120,8 @@ def retain_archives(archive_dir: str, retain_months: int = ARCHIVE_RETAIN_MONTHS
             continue
         try:
             os.makedirs(relocate_dir, exist_ok=True)
-            shutil.move(os.path.join(archive_dir, name),
-                        os.path.join(relocate_dir, name))
+            # M-M7: collision-safe (numeric suffix, never a silent replace).
+            relocate_to_trash(os.path.join(archive_dir, name), relocate_dir)
             summary["relocated"].append(name)
         except OSError as err:
             summary["errors"].append("%s: %s" % (name, err))

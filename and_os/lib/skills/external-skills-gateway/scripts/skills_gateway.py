@@ -14,6 +14,8 @@ Features:
 
 import importlib.util
 import os
+import re
+import shutil
 import sys
 import json
 import tempfile
@@ -179,6 +181,49 @@ def inspect_skill(repo: str) -> None:
     print_security_section(blocking, advisory)
 
 
+def content_citation_check(content: str) -> Tuple[List[str], List[str]]:
+    """Content-hallucination vet (added 13.12, W191 external survey).
+
+    External skills can carry HALLUCINATED commands — the supply-chain class
+    (aikido.dev: "Agent Skills are spreading hallucinated npx commands";
+    arxiv 2607.12340: skill-recommendation hallucination rate ~36%). The
+    security scan (S1-S9/PI-*) catches MALICIOUS patterns; this catches
+    WRONG ones — cited commands that do not exist.
+
+    Extraction: backtick-quoted spans, classified:
+      - package-install citations (npx/npm/pipx/uvx/brew ...) -> MANUAL list
+        (a registry check needs the network; a human confirms the package);
+      - local command citations (first token a bare binary name) -> verified
+        with shutil.which; missing -> FLAGS;
+      - paths / slash-commands / URLs -> skipped (out of scope, documented).
+    Advisory semantics: flags never fail the vet (a hallucinated command is
+    usually an error, not an attack) — but they are VISIBLE, never silent.
+    Returns (flags, manual_review), de-duplicated, order-preserving.
+    """
+    package_installers = ("npx", "npm", "pipx", "uvx", "brew", "pip", "yarn", "pnpm")
+    flags: List[str] = []
+    manual: List[str] = []
+    for span in re.findall(r"`([^`\n]+)`", content):
+        span = span.strip()
+        if not span or "http" in span or span.startswith(("/", "./", "../", "~")):
+            continue
+        tokens = span.split()
+        first = tokens[0]
+        if not re.fullmatch(r"[A-Za-z][\w.+-]*", first):
+            continue
+        if first in package_installers:
+            pkg = tokens[1] if len(tokens) > 1 else "?"
+            entry = f"{first} {pkg}"
+            if entry not in manual:
+                manual.append(entry)
+        else:
+            if shutil.which(first) is None:
+                flag = f"command not on PATH: {span[:60]}"
+                if flag not in flags:
+                    flags.append(flag)
+    return flags, manual
+
+
 def vet_skill(repo: str) -> int:
     """D5 import gate: fetch + full security scan before register-skill.
 
@@ -199,6 +244,20 @@ def vet_skill(repo: str) -> int:
     print(f"🔎 SECURITY VET: {repo}")
     print("=" * 60)
     print_security_section(blocking, advisory)
+    # Content-citation vet (13.12): hallucinated commands are visible, never silent.
+    cmd_flags, pkg_manual = content_citation_check(content)
+    if cmd_flags or pkg_manual:
+        print("\n" + "=" * 60)
+        print("📚 CONTENT-CITATION VET (hallucinated-command class)")
+        print("=" * 60)
+        for flag in cmd_flags[:10]:
+            print(f"  🟡 FLAG — {flag}")
+        if len(cmd_flags) > 10:
+            print(f"  … +{len(cmd_flags) - 10} more command flags")
+        for pkg in pkg_manual[:10]:
+            print(f"  🔵 MANUAL-REVIEW — package citation: {pkg} (verify on the registry)")
+        if len(pkg_manual) > 10:
+            print(f"  … +{len(pkg_manual) - 10} more package citations")
     if blocking:
         print("\nVERDICT: FAIL — blocking findings; do not register.")
         return 1
@@ -210,7 +269,7 @@ def vet_skill(repo: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="External Agent Skills Gateway (AnD os v1.7.0)")
+    parser = argparse.ArgumentParser(description="External Agent Skills Gateway (AnD os v1.10.0)")
     subparsers = parser.add_subparsers(dest="command")
 
     p_search = subparsers.add_parser("search", help="Search open skills repository")

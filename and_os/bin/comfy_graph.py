@@ -237,7 +237,13 @@ def validate_workflow(data) -> dict:
 
     return report
 
-LIVE_SERVER = "http://127.0.0.1:8000"
+# F-M8 (13.12 system audit): the live-server URL was a hardcoded,
+# non-configurable :8000 — it CONTRADICTED the canonical :8188 (cmd_hub's
+# status panel + the cg_workspace agent directive "ComfyUI loopback :8188";
+# :8188 is also ComfyUI's real default). Now: a COMFYUI_URL env override +
+# the canonical :8188 default, so the two live surfaces agree and a
+# non-standard port stays configurable.
+LIVE_SERVER = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")
 
 def _http_json(url: str, timeout: int = 30):
     with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -675,7 +681,7 @@ def main():
     parser = argparse.ArgumentParser(description="ComfyUI Workflow Engine (Think in Code)")
     parser.add_argument("--file", "-f", type=str, help="Input ComfyUI workflow JSON path")
     parser.add_argument("--validate", nargs="?", const="__USE_FILE__", default=None, help="Validate ComfyUI JSON graph integrity")
-    parser.add_argument("--live", action="store_true", help="With --validate: also check node types against the live registry, models against GET /models, and input files on disk (requires running server at 127.0.0.1:8000)")
+    parser.add_argument("--live", action="store_true", help="With --validate: also check node types against the live registry, models against GET /models, and input files on disk (requires running server at COMFYUI_URL, default 127.0.0.1:8188)")
     parser.add_argument("--mermaid", nargs="?", const="__USE_FILE__", default=None, help="Generate Mermaid diagram from JSON")
     parser.add_argument("--canvas", nargs="?", const="__USE_FILE__", default=None, help="Generate Obsidian Canvas from JSON")
     parser.add_argument("-o", "--output", type=str, help="Output path for Canvas or JSON")
@@ -733,7 +739,7 @@ def main():
         if live_summary is not None:
             def _lv(v):
                 return "skipped" if v is None else f"{v[0]} checked, {v[1]} missing"
-            print(f"Live checks (127.0.0.1:8000): registry {_lv(live_summary['registry'])} | models {_lv(live_summary['models'])} | inputs {_lv(live_summary['inputs'])}")
+            print(f"Live checks ({LIVE_SERVER}): registry {_lv(live_summary['registry'])} | models {_lv(live_summary['models'])} | inputs {_lv(live_summary['inputs'])}")
         if rep["models_used"]:
             print("Models Referenced:", ", ".join(rep["models_used"]))
         if rep["errors"]:

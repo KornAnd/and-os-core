@@ -1,7 +1,8 @@
 """
-vault_safe_io.py — Centralized Safe I/O Gateway for Obsidian Vault Notes (AnD os v1.7.0)
+vault_safe_io.py — Centralized Safe I/O Gateway for Obsidian Vault Notes (AnD os v1.10.0)
 Complies with Vault Access Invariant (Rule #19) and Clean Code protocol (ub-mode).
-Provides atomic writes, YAML frontmatter validation, link corruption prevention,
+Provides atomic writes, YAML frontmatter validation, literal link-corruption-marker
+detection (NOT AST parsing — see validate_note_content),
 and payload ceiling checks.
 """
 
@@ -18,6 +19,26 @@ CORRUPTION_MARKERS = [chr(91) + chr(91) + chr(124) + chr(93) + chr(93)]  # [[|]]
 class VaultSafeIOError(Exception):
     """Base exception for Vault Safe I/O violations."""
     pass
+
+
+def _assert_vault_containment(p: "Path") -> None:
+    """K-H2 (13.12 kernel audit): vault_safe_io is the Rule #19 gateway for
+    VAULT NOTES — every write must stay under the vault root. The pre-fix
+    version had NO containment: any caller holding a user/LLM-controlled
+    path got an arbitrary file-overwrite primitive, and `Path.resolve()`
+    before the write turned a symlink inside the vault into a
+    symlink-traversal WRITE. Mirrors mcp_vault_guard._safe_resolve
+    (realpath both sides). Lazy import of the canonical resolver keeps the
+    kernel layering acyclic.
+    """
+    from and_os.lib.core.root_config import resolve_vault_root
+    vault_real = os.path.realpath(resolve_vault_root())
+    target_real = os.path.realpath(str(p))
+    if target_real != vault_real and not target_real.startswith(vault_real + os.sep):
+        raise VaultSafeIOError(
+            f"Vault containment violation (Rule #19): {p} resolves outside "
+            f"the vault root ({vault_real}) — vault_safe_write accepts VAULT "
+            f"NOTES only; an out-of-vault write is a traversal/exfil surface")
 
 
 def check_frontmatter(content: str) -> Tuple[bool, Optional[str]]:
@@ -47,7 +68,14 @@ def check_frontmatter(content: str) -> Tuple[bool, Optional[str]]:
 
 def validate_note_content(content: str) -> Tuple[bool, Optional[str]]:
     """
-    Validates note content for AST syntax, frontmatter integrity, and link safety.
+    Validates note content: payload byte ceiling, literal link-corruption
+    marker scan, and YAML frontmatter fence integrity.
+
+    VSI-3 HONESTY (13.12 kernel audit): there is NO AST parsing here. The
+    "link corruption prevention" is a literal marker scan (CORRUPTION_MARKERS)
+    plus frontmatter fence checks — it cannot detect malformed wikilinks in
+    general. Pre-fix docstrings claimed "AST syntax" validation; that was an
+    over-claim (the real AST gate lives in the MCP vault-guard layer).
     Returns (True, None) if clean, or (False, error_message).
     """
     if len(content.encode("utf-8")) > MAX_NOTE_PAYLOAD_BYTES:
@@ -78,7 +106,8 @@ def vault_safe_write(
     Args:
         target_path: Absolute or relative file path to note.
         content: String content to write.
-        validate: If True, executes AST & corruption checks before writing.
+        validate: If True, runs the ceiling/marker/frontmatter checks before
+            writing (VSI-3: literal checks, no AST parsing).
         create_parents: If True, automatically creates missing parent directories.
     
     Returns:
@@ -93,6 +122,7 @@ def vault_safe_write(
             raise VaultSafeIOError(f"Validation failed for {target_path}: {err}")
 
     p = Path(target_path).resolve()
+    _assert_vault_containment(p)  # K-H2: Rule #19 containment (symlink-safe)
     if create_parents:
         p.parent.mkdir(parents=True, exist_ok=True)
 

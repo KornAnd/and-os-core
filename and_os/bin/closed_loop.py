@@ -237,8 +237,8 @@ def cmd_audit_l2(args):
     val_script = os.path.join(VAULT_ROOT, "and_os", "bin", "validate_system.py")
     sos_script = os.path.join(VAULT_ROOT, "and_os", "bin", "sos_auditor.py")
     
-    r1 = subprocess.run(["python3", sos_script, "--json"], capture_output=True, text=True)
-    r2 = subprocess.run(["python3", val_script, "--compact"], capture_output=True, text=True)
+    r1 = subprocess.run([sys.executable, sos_script, "--json"], capture_output=True, text=True)
+    r2 = subprocess.run([sys.executable, val_script, "--compact"], capture_output=True, text=True)
     
     elapsed = round(os.times()[4] - t0, 2)
     print(r2.stdout, end="")

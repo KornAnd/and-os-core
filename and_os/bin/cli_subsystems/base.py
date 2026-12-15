@@ -52,8 +52,15 @@ def run_script(script_name: str, args: List[str] = None, no_bytecode: bool = Fal
     }
 
 
-def auto_log_telemetry(task: str, mode: str = "SYSTEM", skill: str = "sys_cli", result: str = "success") -> None:
-    """Log task execution telemetry complying with Rule #11."""
+def auto_log_telemetry(task: str, mode: str = "SYSTEM", skill: str = "sys_cli", result: str = "unrecorded") -> None:
+    """Log task execution telemetry complying with Rule #11.
+
+    result default 'unrecorded' (Stage-2 telemetry-honesty fix, 12.12): the
+    old 'success' default was a legacy alias that normalised to 'new' — an
+    optimistic assumption on AUTO invoke rows that never assess knowledge
+    new/reused. 'unrecorded' is the honest state for an auto-log; a caller
+    that DOES assess may pass new/reused explicitly.
+    """
     telemetry_script = os.path.join(AI_SCRIPT_DIR, "telemetry_logger.py")
     if os.path.exists(telemetry_script):
         cmd = [
@@ -79,7 +86,9 @@ def _await_service_settle(state_path: str, svc_id: str, timeout: float,
                           trigger_time_str: str):
     """Closed-loop wait for a manual service run (13.11, no LLM in the middle).
 
-    Polls the supervisor state mesh (written every ~2s by the probe cycle)
+    Polls the supervisor state mesh (written on the 30s state cadence —
+    supervisor_paths.STATE_WRITE_INTERVAL_SEC; the old "~2s" docstring was
+    stale since 17.11, audit A-F19)
     until the service settles: a state STRICTLY NEWER than the trigger
     moment (second-granularity, lexicographic = chronological for the
     fixed format) shows the id with the pid released and an idle status.
@@ -99,7 +108,11 @@ def _await_service_settle(state_path: str, svc_id: str, timeout: float,
         mesh_ts = mesh.get("timestamp", "")
         svc = (mesh.get("services") or {}).get(svc_id)
         if svc is not None and mesh_ts > trigger_time_str:
-            idle = svc.get("status") in ("ON_DEMAND", "SCHEDULED", "DISABLED")
+            # A-F19 (audit 13.14): BACKOFF/FAILED are settled terminal
+            # states with the pid released — waiting for them until the
+            # full timeout hung the CLI on a breaker-state service.
+            idle = svc.get("status") in ("ON_DEMAND", "SCHEDULED",
+                                         "DISABLED", "BACKOFF", "FAILED")
             if idle and svc.get("pid") is None:
                 return svc
         time.sleep(1.0)

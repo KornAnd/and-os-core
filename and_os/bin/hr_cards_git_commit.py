@@ -23,13 +23,33 @@ from datetime import datetime
 
 # the on-disk dir names are RU (owner data zone) - kept verbatim as
 # \u escapes per the Rule #3 zero-Cyrillic gate (the values unchanged)
+# M-X6 (audit 13.14): env-override aware root (the supervisor_paths
+# convention) — an expanduser-only root split-brains under relocation.
+_VAULT_ROOT = os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") \
+    or os.path.join(os.path.expanduser("~"), "Documents", "Obsidian Vault")
 CARDS = os.path.join(
-    os.path.expanduser("~"), "Documents", "Obsidian Vault",
+    _VAULT_ROOT,
     "Studio", "\u041a\u043e\u043c\u0430\u043d\u0434\u0430",
     "\u0421\u043e\u0442\u0440\u0443\u0434\u043d\u0438\u043a\u0438")
 
 
 def main() -> int:
+    # D-L5 (audit 13.14): the :05/:35 pair could overlap — a slow :05
+    # commit still holding index.lock when :35 fired produced an
+    # opaque uncaught CalledProcessError. Single-instance flock: the
+    # contended run reports and no-ops (the next occurrence commits).
+    # One-shot CLI: the kernel releases the lock at process exit.
+    import fcntl
+    _lock_dir = os.path.join(os.path.expanduser("~"), ".and_os",
+                             "var", "lock")
+    os.makedirs(_lock_dir, exist_ok=True)
+    _lock_fh = open(os.path.join(_lock_dir, "hr_cards_git.lock"), "a+")
+    try:
+        fcntl.flock(_lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("hr_cards OK(skip): another auto-commit is running — "
+              "this occurrence no-ops", file=sys.stderr)
+        return 0
     st = subprocess.run(
         ["git", "status", "--porcelain"], cwd=CARDS,
         capture_output=True, text=True)

@@ -11,14 +11,17 @@ import os
 from pathlib import Path
 
 def get_vault_root() -> str:
-    """Finds the Obsidian Vault root by searching upward for SYSTEM.md or system.json."""
-    cur = os.path.abspath(os.path.dirname(__file__))
-    while cur and cur != os.path.dirname(cur):
-        if os.path.exists(os.path.join(cur, "SYSTEM.md")) and os.path.exists(os.path.join(cur, "system.json")):
-            return cur
-        cur = os.path.dirname(cur)
-    # Default fallback: 3 levels up from and_os/lib/core
-    return os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+    """VFS-2 (13.12 kernel audit, Rule #55 SSoT): delegate to root_config —
+    the canonical resolver (marker-validated, AND_VAULT_ROOT/AND_ROOT env
+    override honored, fail-closed RootResolutionError).
+
+    Pre-fix this module carried its OWN upward search (SYSTEM.md AND
+    system.json AND-logic) plus a SILENT wrong-root fallback (three levels
+    up): a directory could be a valid vault per root_config and invalid
+    here, and the explicit env override was ignored entirely. One source,
+    one contract."""
+    from and_os.lib.core.root_config import resolve_vault_root
+    return resolve_vault_root()
 
 VAULT_ROOT = get_vault_root()
 AND_OS_ROOT = os.path.join(VAULT_ROOT, "and_os")
@@ -39,11 +42,33 @@ DIR_DB = os.path.join(DIR_VAR, "db")
 DIR_LOG = os.path.join(DIR_VAR, "log")
 DIR_RUN = os.path.join(DIR_VAR, "run")
 
+class VaultPathError(ValueError):
+    """K-H3 (13.12 kernel audit): resolve_path containment violation."""
+    pass
+
+
 def resolve_path(relative_or_absolute: str) -> str:
-    """Safely resolves path relative to VAULT_ROOT if not absolute."""
-    if os.path.isabs(relative_or_absolute):
-        return os.path.abspath(relative_or_absolute)
-    return os.path.abspath(os.path.join(VAULT_ROOT, relative_or_absolute))
+    """Safely resolves a path relative to VAULT_ROOT — CONTAINED to the vault.
+
+    K-H3 (13.12 kernel audit): the pre-fix version returned absolute inputs
+    as-is and let `..`-laden relative inputs escape the vault — a traversal
+    primitive despite the "hermetic path resolution" header. Both forms are
+    now contained: the resolved path (realpath, symlink-safe) must lie under
+    VAULT_ROOT, else VaultPathError. No internal callers existed pre-fix
+    (only the lib.core re-export), so the contract tightening is safe;
+    out-of-vault resolution belongs to root_config.resolve_pulsar_root, not
+    to the vault resolver.
+    """
+    candidate = (os.path.abspath(relative_or_absolute)
+                 if os.path.isabs(relative_or_absolute)
+                 else os.path.abspath(os.path.join(VAULT_ROOT, relative_or_absolute)))
+    vault_real = os.path.realpath(VAULT_ROOT)
+    real = os.path.realpath(candidate)
+    if real != vault_real and not real.startswith(vault_real + os.sep):
+        raise VaultPathError(
+            f"resolve_path: {relative_or_absolute!r} resolves outside the "
+            f"vault root ({vault_real}) — containment violation (K-H3)")
+    return candidate
 
 def ensure_system_dirs():
     """Ensures all standard runtime and data directories exist."""

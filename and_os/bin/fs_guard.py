@@ -49,7 +49,10 @@ MAP_SCHEMA = "fs-map/v1"
 
 SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 
-_ABS_RE = re.compile(r"^/[\w.@+~-]+(/[\w.@+~-]+)*$")
+# W-PATH-AUDIT-1211 R-EN1 (D2): _ABS_RE removed — its character class
+# excluded SPACES, so quoted vault paths ("~/Documents/Obsidian
+# Vault/...") bypassed both tiers (this vault's root contains a space).
+# is_path_like now accepts any "/"-leading shlex token (len > 1).
 _REDIRECT_RE = re.compile(r"^\d*(>>?)$")
 _REDIRECT_GLUED_RE = re.compile(r"^\d*(>>?)(\S+)$")
 _SEGMENT_SEPARATORS = (";", "&&", "||", "|", "&")
@@ -65,9 +68,17 @@ def emit(obj):
     print(json.dumps(obj, ensure_ascii=False))
 
 
-def normalize(raw):
-    """expanduser -> abspath -> realpath (symlinks + traversal collapse)."""
+def normalize(raw, base=None):
+    """expanduser -> abspath -> realpath (symlinks + traversal collapse).
+
+    W-PATH-AUDIT-1211 R-EN1: optional `base` — when given and `raw` is
+    relative, it resolves against `base` (the shell scanner tracks `cd`
+    targets; shell semantics: cd persists across ; && || | segments).
+    Default None = process cwd (single-path decide/gemini callers unchanged).
+    """
     p = os.path.expanduser(str(raw).strip())
+    if base and not os.path.isabs(p):
+        p = os.path.join(base, p)
     p = os.path.abspath(p)
     return os.path.realpath(p)
 
@@ -109,8 +120,8 @@ def match_root(roots, path):
     return best
 
 
-def decide(action, raw, m):
-    norm = normalize(raw)
+def decide(action, raw, m, base=None):
+    norm = normalize(raw, base)
     root = match_root(m["roots"], norm)
     if root is not None:
         effect = root["effect"]
@@ -142,9 +153,56 @@ def is_path_like(tok):
         return True
     if tok == "$HOME" or tok.startswith("$HOME/"):
         return True
-    if tok.startswith("/") and _ABS_RE.match(tok):
+    # W-PATH-AUDIT-1211 R-EN1 (D2): any "/"-leading shlex token is an
+    # absolute-path candidate (the old _ABS_RE excluded spaces — quoted
+    # vault paths bypassed both tiers). Pathological "/"-leading tokens
+    # normalize fail-safely (outside-map -> ask) in decide().
+    if tok.startswith("/") and len(tok) > 1:
         return True
     return False
+
+
+def _write_target_like(tok, base=None):
+    """Tier-2 acceptance predicate (W-PATH-AUDIT-1211 R-EN1 / D1).
+
+    Absolute/~/$HOME tokens as before, PLUS relative tokens that could
+    actually resolve to a real path: the first segment must exist under the
+    resolution base (cd-tracked, else process cwd). The existence heuristic
+    keeps sed/awk EXPRESSIONS (s/Nero/Tags/ — first segment "s" does not
+    exist) from false-asking on island names, while real write targets
+    (Nero/x.md, .opencode/rules.md, Documents/Obsidian Vault/Book/y.md)
+    are caught. Scope is deliberately narrow: write-verb args + redirect
+    targets only; tier-1 deny scanning keeps using is_path_like unchanged.
+    """
+    if is_path_like(tok):
+        return True
+    if not tok or tok.startswith("-"):
+        return False
+    if "/" not in tok and not tok.startswith("."):
+        return False
+    rel = tok[2:] if tok.startswith("./") else (tok[3:] if tok.startswith("../") else tok)
+    first = rel.split("/", 1)[0]
+    if not first or first in (".", ".."):
+        return False
+    search_base = base or os.getcwd()
+    try:
+        return os.path.exists(os.path.join(search_base, first))
+    except OSError:
+        return False
+
+
+def _resolve_cd(arg, base):
+    """Resolve a `cd` argument to a new shell-scan base (fail-safe)."""
+    if arg.startswith("-"):
+        # `cd -` (OLDPWD) / flags: unknowable statically -> process cwd.
+        return None
+    p = os.path.expanduser(arg)
+    if not os.path.isabs(p):
+        p = os.path.join(base or os.getcwd(), p)
+    try:
+        return os.path.realpath(p)
+    except OSError:
+        return None
 
 
 def tokenize_command(command):
@@ -157,19 +215,25 @@ def tokenize_command(command):
 def shell_check(command, m):
     tokens = tokenize_command(command)
     worst = [None, None]  # [effect, reason]
+    # W-PATH-AUDIT-1211 R-EN1 (D1): resolution base for relative write
+    # targets — shell semantics: `cd` persists across ; && || | segments.
+    cwd_base = None  # None = process cwd
 
     def consider(effect, reason):
         if worst[0] is None or SEVERITY[effect] > SEVERITY[worst[0]]:
             worst[0], worst[1] = effect, reason
 
     def check_target(target, context):
-        if not target or target.startswith("-") or not is_path_like(target):
+        if not target or target.startswith("-") or not _write_target_like(target, cwd_base):
             return
-        d = decide("edit", target, m)
+        d = decide("edit", target, m, base=cwd_base)
         if d["effect"] == "deny":
             consider("deny", "shell %s protected zone %s: %s" % (context, target, d["reason"]))
         elif d["effect"] == "ask":
-            consider("ask", "shell %s outside canonical FS map: %s" % (context, target))
+            # R-EN1 forensic fix: report the ACTUAL zone/reason from decide
+            # (the old hardcoded "outside canonical FS map" string misled
+            # forensics when the real verdict was an island-ask root).
+            consider("ask", "shell %s -> %s [%s]: %s" % (context, target, d["zone"], d["reason"]))
 
     # Tier 1 (hard): any path token inside a deny root -> deny.
     for tok in tokens:
@@ -192,8 +256,19 @@ def shell_check(command, m):
             continue
         if at_segment_start:
             at_segment_start = False
-            base = os.path.basename(tok)
-            write_verb = base if base in m["write_verbs"] else None
+            bname = os.path.basename(tok)
+            # W-PATH-AUDIT-1211 R-EN1: `cd` updates the resolution base and
+            # persists across segments (real shell semantics); cd itself is
+            # never a write verb.
+            if bname == "cd":
+                if i + 1 < n and tokens[i + 1] and tokens[i + 1] not in _SEGMENT_SEPARATORS:
+                    cwd_base = _resolve_cd(tokens[i + 1], cwd_base)
+                    i += 2
+                    continue
+                cwd_base = os.path.expanduser("~")
+                i += 1
+                continue
+            write_verb = bname if bname in m["write_verbs"] else None
         if _REDIRECT_RE.match(tok):
             if i + 1 < n:
                 check_target(tokens[i + 1], "redirect to")
@@ -205,7 +280,7 @@ def shell_check(command, m):
             check_target(_REDIRECT_GLUED_RE.match(tok).group(2), "redirect to")
             i += 1
             continue
-        if write_verb is not None and is_path_like(tok):
+        if write_verb is not None and _write_target_like(tok, cwd_base):
             check_target(tok, "%s target" % write_verb)
         i += 1
 

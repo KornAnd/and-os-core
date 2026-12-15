@@ -219,6 +219,31 @@ def _connect_supervisor(path: str, attempts: int = 3, delay: float = 0.25):
     return None
 
 
+def _recv_full(sock, timeout: float = 5.0) -> bytes:
+    """Drain the IPC response until EOF (M-K9/A-F15, audit 13.14).
+
+    A single recv(65536) is the exact truncation class
+    and_supervisor.query_supervisor documents and fixes with a
+    drain-until-EOF loop: the transport may fragment any payload and a
+    fixed buffer only defers the cliff (STATUS is 4.5KB today, growing
+    with the mesh). The supervisor-side client (:752-772) is the
+    reference implementation — now shared by the CLI consumer. The
+    server closes the connection after sendall, so EOF terminates the
+    drain; the timeout is a safety net, never a silent partial read.
+    """
+    sock.settimeout(timeout)
+    chunks = []
+    while True:
+        try:
+            chunk = sock.recv(65536)
+        except (socket.timeout, TimeoutError):
+            break
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def cmd_daemon(args: Any) -> int:
     """The single canonical daemon handler (S-12-audit, 26.11 core audit s3).
 
@@ -236,11 +261,14 @@ def cmd_daemon(args: Any) -> int:
     """
     target_name = getattr(args, "pos_target", "") or getattr(args, "target", "")
     timeout = getattr(args, "timeout", 600.0)
-    sup_sock = next(
-        (p for p in _supervisor_socket_candidates() if os.path.exists(p)),
-        None)
+    # A-F16 (audit 13.14): iterate ALL existing candidates through the
+    # retry ladder — the first-existing candidate that refuses connects
+    # used to strand the CLI on a dead path.
+    sock_candidates = [p for p in _supervisor_socket_candidates()
+                       if os.path.exists(p)]
 
-    if sup_sock:
+    sup_connected = False
+    if sock_candidates:
         try:
             # F-L3-2 (27.11, C5): a bounded connect retry for transient
             # refusals (backlog overflow / a mid-restart window) — the old
@@ -248,9 +276,18 @@ def cmd_daemon(args: Any) -> int:
             # straight to a kickstart -k, flapping the mesh and killing the
             # in-flight spawn. A persistent unreachability raises so the
             # action-specific honest fallback runs below.
-            s_sock = _connect_supervisor(sup_sock)
+            s_sock = None
+            for _cand in sock_candidates:
+                s_sock = _connect_supervisor(_cand)
+                if s_sock is not None:
+                    break
             if s_sock is None:
-                raise OSError("supervisor socket unreachable after retries")
+                raise OSError("supervisor socket unreachable after retries "
+                              "on all candidates")
+            # H-4 (audit 13.14): from here on, a timeout means BUSY — not
+            # dead. The except path below reserves the kickstart fallback
+            # for connect-refused only.
+            sup_connected = True
             # The supervisor IPC speaks the plain-text protocol
             # (and_supervisor._dispatch_ipc_command): STATUS | RESTART [id] | TRIGGER <id>
             if args.action == "trigger":
@@ -262,11 +299,21 @@ def cmd_daemon(args: Any) -> int:
                 # state must be strictly newer than this instant.
                 trigger_time_str = time.strftime("%Y-%m-%d %H:%M:%S")
                 s_sock.sendall(f"TRIGGER {target_name}".encode("utf-8"))
-                data = s_sock.recv(65536)
+                data = _recv_full(s_sock)
                 resp = json.loads(data.decode("utf-8"))
                 s_sock.close()
                 if resp.get("result") == "NOT_FOUND":
                     sys.stderr.write(f"[sys_daemon] Error: unknown service '{target_name}'\n")
+                    return 1
+                if resp.get("result") == "REFUSED":
+                    # M-S3 (audit 13.14): residents refuse TRIGGER —
+                    # surface the actionable error instead of hanging the
+                    # settle-wait for 600s.
+                    sys.stderr.write(
+                        f"[sys_daemon] Error: {resp.get('error')}\n")
+                    auto_log_telemetry(
+                        f"Daemon trigger {target_name} REFUSED",
+                        skill="sys.daemon")
                     return 1
                 print(f"=== \u25b6\ufe0f The manual run of the on-demand service {target_name} (the closed software contour) ===")
                 state_path = os.path.join(os.path.expanduser("~/.and_os"), "var", "supervisor_state.json")
@@ -296,7 +343,7 @@ def cmd_daemon(args: Any) -> int:
                         f"service id (e.g. gantt_contours)\n")
                     return 2
                 s_sock.sendall(f"{args.action.upper()} {target_name}".encode("utf-8"))
-                data = s_sock.recv(65536)
+                data = _recv_full(s_sock)
                 resp = json.loads(data.decode("utf-8"))
                 s_sock.close()
                 result = resp.get("result", "")
@@ -324,10 +371,15 @@ def cmd_daemon(args: Any) -> int:
             else:
                 wire_cmd = "STATUS"
             s_sock.sendall(wire_cmd.encode("utf-8"))
-            # 26.11 core audit s3: drain the FULL payload — the STATUS
-            # JSON is 4471+ bytes (and_supervisor documents it); a fixed
-            # 4096-byte read truncated it into a JSONDecodeError.
-            data = s_sock.recv(65536)
+            # M-K9/A-F15 (audit 13.14): drain-until-EOF — the comment
+            # claimed this since 26.11, the single recv(65536) below did
+            # not. H-4: a RESTART-all runs synchronously on the
+            # supervisor loop and can outlast the 5s socket timeout — the
+            # restart response gets a bounded 120s window; the kickstart
+            # fallback stays reserved for connect-refused (except path).
+            data = _recv_full(s_sock,
+                              timeout=120.0 if args.action == "restart"
+                              else 5.0)
             resp = json.loads(data.decode("utf-8"))
             s_sock.close()
             if "error" in resp:
@@ -363,28 +415,33 @@ def cmd_daemon(args: Any) -> int:
             auto_log_telemetry(f"Daemon supervisor {args.action}", skill="sys.daemon")
             return 0
         except (OSError, ValueError) as err:
+            # H-4 (audit 13.14): a recv/send timeout AFTER a successful
+            # connect means the supervisor is BUSY (a synchronous
+            # RESTART-all can outlast the socket timeout) — it is NOT
+            # dead. The old code fell through to the kickstart fallback
+            # below and SIGKILLed the supervisor mid-restart (the
+            # 24.11/27.11 flap class, response-timeout leg). Kickstart
+            # stays reserved for connect-refused-after-retries.
+            if sup_connected and args.action in ("restart", "trigger"):
+                sys.stderr.write(
+                    "[sys_daemon] The supervisor is connected but did not "
+                    f"answer '{args.action}' in time ({err}) — it may still "
+                    "be executing; re-check with 'sys_cli daemon status'. "
+                    "The supervisor was NOT restarted.\n")
+                auto_log_telemetry(
+                    f"Daemon {args.action} {target_name} busy-timeout",
+                    skill="sys.daemon")
+                return 1
             sys.stderr.write(f"[sys_daemon] Notice: the supervisor socket was unavailable, the per-service fallback is used: {err}\n")
 
     if args.action == "status":
-        target_services = [
-            {"id": "ftrack_mars", "port": 8087, "name": "Ftrack Mars Gantt"},
-            {"id": "ftrack_kot", "port": 8092, "name": "Ftrack Kot Gantt"},
-            {"id": "vfs", "port": None, "name": "VFS Reactive Daemon"},
-            {"id": "terminal", "port": 8099, "name": "AND_Terminal Web GUI"},
-        ]
+        # A-F20 (audit 13.14): the phantom 4-service launchctl grid (the
+        # legacy ids ceased to exist with the 23.11 gantt merge) is
+        # REMOVED. During a socket outage the operator saw fictional rows
+        # before the real grid — misdirection at exactly the moment
+        # clarity matters. The fresh state-file grid below is the honest
+        # picture.
         print("=== ⚙️ The background services and the daemons of the macOS (AnD os LaunchAgents) ===")
-        for s in target_services:
-            status_port = "⚪ N/A"
-            if s["port"]:
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                sock.settimeout(0.2)
-                res = sock.connect_ex(("127.0.0.1", s["port"]))
-                sock.close()
-                status_port = f"🟢 LISTEN (127.0.0.1:{s['port']})" if res == 0 else "🔴 DOWN"
-            chk = subprocess.run([_require_binary("launchctl"), "list"], capture_output=True, text=True)
-            in_launchctl = SUPERVISOR_PLIST in chk.stdout
-            status_agent = "🟢 LOADED" if in_launchctl else "⚪ NOT LOADED"
-            print(f"  • {s['name']} (supervisor-owned): Supervisor {status_agent} | Port: {status_port}")
         # 24.11 MR-11: the launchd rows above are only 4 phantom
         # plists (the real services are supervisor-managed, not
         # launchd-managed) — when the command socket is down this
@@ -587,7 +644,7 @@ def cmd_islands(args: Any) -> None:
             auto_log_telemetry(f"Islands info #{selected_info}", skill="sys.islands")
             return
 
-    print("=== 🏝️ Архитектура 9 Логических Островов AnD os v1.7.0 ===")
+    print("=== 🏝️ Архитектура 9 Логических Островов AnD os v1.10.0 ===")
     for isl in islands_data:
         full_p = os.path.join(VAULT_ROOT, isl["path"])
         exists = "🟢" if os.path.exists(full_p) else "🔴"

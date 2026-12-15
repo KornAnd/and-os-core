@@ -52,6 +52,60 @@ SUBPROCESS_TIMEOUT_SEC = 15
 WORKERS = 8
 
 
+def detect_concurrent_runners(exclude_pids=()) -> list:
+    """The 09.12 pre-check (W-AUDIT-REMEDIATION): running pytest/run_tests
+    processes — the sustained ambient-writer class that spans both canary
+    windows and defeats the 26.11 F7 reproduction heuristic. Excludes the
+    given pids (self + parents) so the grid never flags itself. Returns
+    [(pid, cmd_snippet), ...]; [] on any ps failure (fail-open for the
+    SCAN only — the verdict stays fail-closed on an empty result)."""
+    try:
+        out = subprocess.run(["ps", "-Ao", "pid=,command="],
+                             capture_output=True, text=True,
+                             timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    me = set(exclude_pids)
+    me.add(os.getpid())
+    runners = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) < 2 or not parts[0].isdigit():
+            continue
+        pid = int(parts[0])
+        if pid in me:
+            continue
+        low = parts[1].lower()
+        if ("pytest" in low or "run_tests" in low) and "grep" not in low:
+            runners.append((pid, parts[1][:80]))
+    return runners
+
+
+def canary_verdict(second_report, concurrent_runners) -> tuple:
+    """The pure attribution decision (09.12 pre-check). A REPRODUCED
+    vault mutation is attributed to a CONCURRENT test-runner when one is
+    active (the sustained ambient-writer class the reproduction heuristic
+    cannot separate — the two live 09.12 incidents); with no runner it
+    stays a fail-closed defect. Returns (tier, message) with tier in
+    {"warning", "failure"}."""
+    detail = json.dumps(second_report)[:400]
+    if concurrent_runners:
+        who = ", ".join("pid %s: %s" % (pid, cmd)
+                        for pid, cmd in concurrent_runners[:3])
+        return ("warning",
+                "canary: vault mutation REPRODUCED but a concurrent "
+                "test-runner is active (the sustained ambient-writer "
+                "class, 09.12 pre-check) — attributed to the concurrent "
+                "session, NOT a smoke-script defect: [%s] | %s"
+                % (who, detail))
+    return ("failure",
+            "vault mutated by smoke run (REPRODUCED on confirmation "
+            "pass): " + detail)
+
+
 def _has_main_guard(source: str) -> bool:
     """True when the module carries an `if __name__ == "__main__":` guard."""
     try:
@@ -262,13 +316,19 @@ class BinSmokeProbe:
                     "smoke-script defect: "
                     + json.dumps(mutation_report)[:200])
             else:
-                failures.append({
-                    "script": "<fs-mutation>", "tier": "canary",
-                    "rc": None,
-                    "stderr": "vault mutated by smoke run (REPRODUCED on "
-                              "confirmation pass): "
-                              + json.dumps(second_report)[:400],
-                })
+                # the 09.12 pre-check (W-AUDIT-REMEDIATION): a concurrent
+                # test-runner (the sustained ambient-writer class) is
+                # attributed, not misread as a dead-entrypoint defect
+                tier, msg = canary_verdict(
+                    second_report, detect_concurrent_runners())
+                if tier == "warning":
+                    result.warnings.append(msg)
+                else:
+                    failures.append({
+                        "script": "<fs-mutation>", "tier": "canary",
+                        "rc": None,
+                        "stderr": msg,
+                    })
 
         for f in failures:
             result.errors.append(

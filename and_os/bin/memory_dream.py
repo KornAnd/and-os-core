@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 memory_dream.py — R6 Memory Dream: the deterministic nightly consolidator.
-Part of AnD os v1.7.0 (and_os/bin/).
+Part of AnD os v1.10.0 (and_os/bin/).
 
 The memory layer (sys_cli learn notes in Nero/knowledge/engineers/ + the
 Clippings/quick_knowledge_db.json index) accumulates without curation.
@@ -65,6 +65,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import time
 
@@ -101,6 +102,22 @@ LEARN_DOMAINS = ("blender", "comfyui", "davinci", "swift", "xcode",
 DATE_META_RE = re.compile(
     r"^>[ \t]*\*\*\u0414\u0430\u0442\u0430\*\*:.+$", re.MULTILINE)
 
+# R6 (W-PATH-AUDIT-1211, 11.12): the learn-note header boilerplate is noise
+# as a recall summary — 200/514 live index entries projected it verbatim
+# (the meta date line + the 'extracted by the automatic compiler' context
+# line), burning recall slots (audit S7). BOILERPLATE_SUMMARY_RE flags
+# such summaries for the phase-4e repair; _index_entry_from_note never
+# selects them anymore (it extracts the 'Verified Solution' section).
+# The RU patterns below are \u escapes (Rule #3 zero-Cyrillic invariant).
+BOILERPLATE_SUMMARY_RE = re.compile(
+    r"\*\*\u0414\u0430\u0442\u0430\*\*|\u0420\u0435\u0448\u0435\u043d\u0438\u0435 "
+    r"\u0438\u0437\u0432\u043b\u0435\u0447\u0435\u043d\u043e")
+# Section 2 header of the learn template: the real essence.
+SOLUTION_SECTION_RE = re.compile(
+    r"^##\s*2[\.\)]?\s*\u0412\u0435\u0440\u0438\u0444\u0438\u0446\u0438\u0440\u043e"
+    r"\u0432\u0430\u043d\u043d\u043e\u0435\s+\u0420\u0435\u0448\u0435\u043d\u0438"
+    r"\u0435\s*$", re.MULTILINE)
+
 # Relative-date phrasing: flagged for human review, never rewritten.
 # The note corpus is RU, so the pattern must match Russian stems; they are
 # kept as \u escapes to honor the Rule #3 zero-Cyrillic source invariant.
@@ -130,36 +147,38 @@ def _read_db(db_path):
     raise ValueError(f"unrecognized quick db shape in {db_path}")
 
 
+def _trash_note(path: str, sys_cli: str) -> bool:
+    """Rule #53: the registered trash channel, LOUD on failure.
+
+    The canary sweep (4a-sweep, M-M4) uses it — a note that cannot be
+    trashed is reported, never silently left (the house loud-failure
+    idiom, shared shape with telemetry_sync_deep_sync._trash_logged)."""
+    res = subprocess.run([sys.executable, sys_cli, "trash", path],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()[-200:]
+        print(f"[memory_dream] trash failed for {path} "
+              f"(rc={res.returncode}): {detail}", file=sys.stderr)
+        return False
+    return True
+
+
 def _write_db(db_path, articles, shape):
-    """Atomic db write (audit C-01, 23.11): temp file in the same directory,
-    JSON re-validation, then os.replace. A crash at ANY point before the swap
-    leaves the previous db byte-intact; a corrupt serialization is caught by
-    the re-validation and never reaches the live path. The temp file is
-    pid-suffixed (one writer at a time is enforced by the lock, the suffix
-    is belt-and-suspenders) and cleaned up on every failure path."""
+    """Atomic db write — delegates to the shared quick_db_io helper
+    (audit M-M5, 13.14: the C-01 idiom that used to live here is now
+    the single source for ALL quick_db writers — canary, learner and
+    dream). Payload shape is this writer's concern; the atomicity
+    contract (temp+fsync+revalidate+replace, loud orphan cleanup) is
+    the helper's."""
     if shape == "dict":
         payload = {"articles": articles, "total_count": len(articles)}
     else:
         payload = articles
-    tmp_path = f"{db_path}.tmp.{os.getpid()}"
-    try:
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-            fh.flush()
-            os.fsync(fh.fileno())
-        # validate the FULL payload in the temp file before the atomic swap
-        with open(tmp_path, "r", encoding="utf-8") as fh:
-            json.load(fh)
-        os.replace(tmp_path, db_path)
-    finally:
-        # on success the temp was moved away; on any failure remove the orphan
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError as err:
-                # not silent: an orphan temp is a visible, warnable defect
-                print(f"[memory_dream] warning: orphan temp not removed "
-                      f"({tmp_path}): {err}", file=sys.stderr)
+    _syspath = os.path.dirname(os.path.abspath(__file__))
+    if _syspath not in sys.path:
+        sys.path.insert(0, _syspath)
+    from quick_db_io import write_quick_db
+    write_quick_db(db_path, payload)
 
 
 def _learn_source_stem(entry):
@@ -247,14 +266,32 @@ def _index_entry_from_note(vault_root, stem):
     domain = _frontmatter_value(vault_root, stem, "domain")
     if domain not in LEARN_DOMAINS:
         domain = "core"
-    meta = DATE_META_RE.search(text)
-    if meta:
-        summary = meta.group(0).lstrip(">").strip()[:300]
-    else:
-        summary = ""
+    # R6 (11.12): the summary is the ESSENCE — the 'Verified Solution'
+    # section content — never the header boilerplate (meta date line /
+    # 'extracted-by-the-compiler' context line). Pre-R6 the meta line was
+    # the first choice and 200/514 index entries became boilerplate (S7).
+    summary = ""
+    sol = SOLUTION_SECTION_RE.search(text)
+    if sol:
+        tail = text[sol.end():]
+        nxt = re.search(r"^##\s", tail, re.MULTILINE)
+        if nxt:
+            tail = tail[:nxt.start()]
+        for line in tail.splitlines():
+            s = line.strip().lstrip("-* ").strip()
+            if not s or s in ("---", "***"):
+                continue
+            if BOILERPLATE_SUMMARY_RE.search(s):
+                continue
+            summary = s[:300]
+            break
+    if not summary:
+        # fallback: first meaningful body line that is not boilerplate
         for line in text.splitlines():
             s = line.strip()
             if not s or s.startswith(("#", ">", "---", "|")):
+                continue
+            if BOILERPLATE_SUMMARY_RE.search(s):
                 continue
             summary = s[:300]
             break
@@ -454,7 +491,8 @@ def run_dream(vault_root=None, apply=False, domain=None, cap=DEFAULT_CAP):
                         "contradictions_reported": 0},
 "prune": {"evicted": 0, "evicted_ids": [], "by_domain": {},
                   "indexed": [], "recategorized": [],
-                  "pruned_orphans": [], "cap_advisory": {}},
+                  "pruned_orphans": [], "cap_advisory": {},
+                  "canary_orphans": [], "canary_trashed": []},
         "audit": {"path": audit_path, "written": False, "rotated": False},
         "errors": [],
     }
@@ -534,14 +572,26 @@ if f.endswith(".md") and not f.startswith("."))
         # --- Phase 3: Consolidate (apply only, confirmed-identical only) ---
         removed, removed_ids, kept_ids = 0, [], []
         if apply:
+            # M-M1 (audit 13.14): the indices were popped ASCENDING from
+            # the live list — each pop shifts the later indices, so the
+            # second pop removed the WRONG (live) entry, and 3+
+            # contiguous dups ran off the end (IndexError killed the
+            # nightly run). The removal set is now computed against the
+            # ORIGINAL indices first and applied as ONE rebuild.
+            removal_idx = set()
             for eid in sorted(dup_ids):
                 idxs = groups.get(eid, [])
                 keep_idx = idxs[0]
-                for idx in idxs[1:]:
-                    articles.pop(idx)
-                    removed += 1
-                    removed_ids.append(str(articles[keep_idx].get("id", "")))
+                removal_idx.update(idxs[1:])
+                # The removed entries' own ids (the pre-fix list carried
+                # the KEPT id once per pop — mislabelled by name).
+                removed_ids.extend(
+                    str(articles[i].get("id", "")) for i in sorted(idxs[1:]))
                 kept_ids.append(str(articles[keep_idx].get("id", "")))
+            if removal_idx:
+                articles[:] = [a for i, a in enumerate(articles)
+                               if i not in removal_idx]
+                removed = len(removal_idx)
             report["consolidate"]["removed_entries"] = removed
             report["consolidate"]["kept_ids"] = kept_ids
             report["consolidate"]["contradictions_reported"] = len(contradictions)
@@ -577,6 +627,47 @@ if f.endswith(".md") and not f.startswith("."))
                     continue
                 keep.append(e)
             articles = keep
+        # 4a-sweep (M-M4, 15.12 — the daemon-writers registry
+        # follow-up, declared at the repo-root agent doc): ORPHAN
+        # CANARY notes. A canary that crashed between
+        # store and cleanup leaves its note in the learn zone — 4a
+        # prunes the REVERSE direction (dead index references to gone
+        # notes), so the residue accumulated. Detection is
+        # content-scoped (the ANDOS_CANARY_ token in the head of the
+        # file — naming-agnostic). The AGE is the whole discriminator:
+        # a canary in flight is seconds old (store->retrieve->cleanup),
+        # so anything older than the 1h guard is crash residue —
+        # whether or not its index entry survived the crash (the index
+        # side is then reclaimed by the NEXT run's 4a, eventual
+        # consistency). A --keep debug note is undeclared residue in
+        # the declared zone by definition. Apply-only like the rest
+        # of the phase; the trash channel is registered (Rule #53),
+        # loud on failure.
+        canary_orphans = []
+        canary_trashed = []
+        engineers_dir = os.path.join(root, ENGINEERS_REL)
+        if os.path.isdir(engineers_dir):
+            sys_cli = os.path.join(root, "and_os", "bin", "sys_cli.py")
+            now_ts = time.time()
+            for fn in sorted(os.listdir(engineers_dir)):
+                if not fn.endswith(".md"):
+                    continue
+                path = os.path.join(engineers_dir, fn)
+                try:
+                    if now_ts - os.path.getmtime(path) < 3600:
+                        continue  # race guard: a canary in flight
+                    with open(path, encoding="utf-8",
+                              errors="ignore") as fh:
+                        head = fh.read(4096)
+                except OSError:
+                    continue
+                if "ANDOS_CANARY_" not in head:
+                    continue
+                canary_orphans.append(fn)
+                if apply and _trash_note(path, sys_cli):
+                    canary_trashed.append(fn)
+        report["prune"]["canary_orphans"] = canary_orphans
+        report["prune"]["canary_trashed"] = canary_trashed
         # 4b: repair legacy categories from the note frontmatter domain
         # (path-like / Knowledge_* categories written by old imports).
         recategorized = []
@@ -607,6 +698,25 @@ if f.endswith(".md") and not f.startswith("."))
                 articles.append(_index_entry_from_note(root, stem))
                 known_ids.add(stem)
             indexed.append(stem)
+        # 4e: repair boilerplate summaries (R6, W-PATH-AUDIT-1211 11.12):
+        # learn-sourced entries whose summary was projected from the note
+        # HEADER boilerplate (the pre-R6 _index_entry_from_note chose the
+        # meta date line — 200/514 live entries, audit S7) are re-projected
+        # from the note (the SSoT) with the new essence extraction.
+        summaries_repaired = []
+        for idx, e in enumerate(articles):
+            stem = _learn_source_stem(e)
+            if stem is None:
+                continue
+            cur = str(e.get("summary", ""))
+            if not (BOILERPLATE_SUMMARY_RE.search(cur)
+                    or not cur.strip()):
+                continue
+            fresh = _index_entry_from_note(root, stem).get("summary", "")
+            if fresh and fresh != cur:
+                summaries_repaired.append(stem)
+                if apply:
+                    e["summary"] = fresh
         # 4d: per-domain cap as a VISIBILITY advisory (no eviction).
         # Counts the projected post-repair category so dry-run and apply
         # surface the same plan.
@@ -620,12 +730,14 @@ if f.endswith(".md") and not f.startswith("."))
                 continue
             if cat_counts[cat] > cap:
                 cap_advisory[cat] = cat_counts[cat]
-        if apply and (indexed or recategorized or pruned_orphans):
+        if apply and (indexed or recategorized or pruned_orphans
+                      or summaries_repaired):
             _write_db(db_path, articles, shape)
         report["prune"]["evicted"] = len(evicted)
         report["prune"]["evicted_ids"] = evicted
         report["prune"]["indexed"] = indexed
         report["prune"]["recategorized"] = recategorized
+        report["prune"]["summaries_repaired"] = summaries_repaired
         report["prune"]["pruned_orphans"] = pruned_orphans
         report["prune"]["cap_advisory"] = cap_advisory
 
@@ -642,6 +754,7 @@ if f.endswith(".md") and not f.startswith("."))
                 "evicted": evicted,
                 "indexed": indexed,
                 "recategorized": recategorized,
+                "summaries_repaired": summaries_repaired,
                 "pruned_orphans": pruned_orphans,
                 "cap_advisory": cap_advisory,
                 "contradictions": report["gather"]["contradictions"],

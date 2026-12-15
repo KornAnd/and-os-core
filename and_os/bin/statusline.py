@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 statusline.py — Dynamic kernel statusline (Runtime Statusline Beacon).
-AnD os v1.7.0 — Island 8 (Kernel & AND_Terminal :8099).
+AnD os v1.10.0 — Island 8 (Kernel & AND_Terminal :8099).
 
 Prints a compact real-time snapshot in a single line (0-token terminal beacon):
 - Current folder / context;

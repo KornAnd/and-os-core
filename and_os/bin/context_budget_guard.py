@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-context_budget_guard.py — Context budget guard and phase compactor for AnD os v1.7.0.
+context_budget_guard.py — Context budget guard and phase compactor for AnD os v1.10.0.
 Island 8 (Kernel Core) <-> the agent's instrumental runtime.
 
 Provides:

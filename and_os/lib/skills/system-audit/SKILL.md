@@ -1,10 +1,10 @@
 ---
 name: system-audit
 description: "Use when running Health Grid integrity validations across the 5 rings, auditing the system's own quality gates (weakened tests, bare suppressions, inflated timing), or auditing local services or a public package for security vulnerabilities (secret scan + OWASP/STRIDE threat modeling). Skill-layer ABI validation and dieting are skill-creator"
-version: "2.0.0"
+version: "2.1.0"
 lifecycle: ACTIVE
 ttl: STATIC
-reviewed: 2026-11-23
+reviewed: 2026-12-13
 domain: system
 island: 8
 context_tier: WORK
@@ -32,7 +32,7 @@ Audit period, skill registry/index, relevant CONTEXT/KNOWLEDGE maps, decision lo
 2. Detect overlaps, gaps, false intersections, and obsolete routes; enforce Reuse → Compose before proposing new skills.
 3. Validate context health: freshness, safe links, project states, decisions, knowledge promotion.
 4. Evaluate 7-vector metrics from [[and_os/lib/skills/system-audit/references/metrics|metrics.md]]: first-pass success, routing accuracy, context efficiency, knowledge reuse, promotion rate, decision reuse, avg iterations. Canonical run (since the 03.12 F-R wave): `and_os/.venv/bin/python3 and_os/bin/skill_metrics.py --window 7 --window 14 --window 30 --as-of <today>` (live journal + all telemetry archives, dedup, JSON: `--json`). Ad-hoc awk is only a fallback when the compiler is absent/broken.
-5. **Test Audit (v1.2):** apply the 4-question value bar — what real defect does it catch · what is the cost · when was it last red (or would it have caught the domain's last regression) · what breaks if deleted (regression proof by mutation) — to gate-probe candidates and every deletion proposal; each deletion earns a **retirement card** and user approval (format in [[and_os/lib/skills/system-audit/references/TEST_AUDIT|TEST_AUDIT.md]]). Silent gate removal is itself a finding.
+5. **Test Audit (v1.2):** apply the 4-question value bar — what real defect does it catch · what is the cost · when was it last red (or would it have caught the domain's last regression) · what breaks if deleted (regression proof by mutation) — to gate-probe candidates and every deletion proposal; each deletion earns a **retirement card** and user approval (format in [[and_os/lib/skills/system-audit/references/TEST_AUDIT|TEST_AUDIT.md]]). Silent gate removal is itself a finding. Findings across quality dimensions use the shared risk language (R1-R6 / T1-T6, each mapped to the system's existing checks): [[and_os/lib/skills/system-audit/references/RISK_VOCABULARY|RISK_VOCABULARY.md]].
 6. Formulate prioritized remediations with evidence, risk assessment, and owner.
 
 ## M2: Security Audit (C11: security-audit absorbed)

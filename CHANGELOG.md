@@ -2,7 +2,34 @@
 
 > Single Source of Truth: `and_os/etc/RELEASE_LEDGER.json` (19 entries, versioned) | This file: public storefront projection.
 
-**Current Production Version:** `v1.7.0` (2026-12-04)
+**Current Production Version:** `v1.8.0` (2026-12-15)
+
+---
+
+## v1.8.0 — 2026-12-15 (MINOR)
+
+- **Single-source privacy gate**: the export sanitizer is now ONE
+  module shared by every export surface (core profiles + product
+  profiles); the release tooling itself is fully excluded from the
+  published package.
+- **Supervisor & cron robustness**: tick-error containment with a
+  shared rate-limit ladder; a cross-service health-data login mutex
+  (one-login invariant, structurally enforced); atomic snapshot and
+  quick-knowledge-DB writes; bounded provider poll loops with loud
+  timeouts; collision-safe relocation with per-file batch guards in
+  the compactors; atomic lock acquisition for the backup quota.
+- **Quick-verify hardening**: the targeted-test phase now runs a real
+  pytest process with zone isolation instead of vacuous script runs;
+  the release-ledger freshness gate is wired into the verdict; the
+  version stamp fails visible (never a stale series literal).
+- **Port registry**: one fail-closed port reader (the canonical local
+  registry as single source of truth) for every probe/display
+  consumer; supervised-flag parity between the port registry and the
+  service mesh is now gate-pinned.
+- **Health-pipeline integrity**: fail-closed clinical gates, honest
+  NO-DATA rendering instead of fabricated defaults, macro-bounds
+  loud no-op instead of silent plan fallbacks, and an orphan-note
+  reaper for the memory canary.
 
 ---
 

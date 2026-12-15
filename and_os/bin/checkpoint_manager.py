@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-checkpoint_manager.py - High-Performance APFS CoW & Git State Checkpoint Engine for AnD os.
-Combines Apple File System instantaneous copy-on-write cloning (0 extra disk space, 1-2 ms)
-with Git SHA and working-tree delta analysis for bulletproof rollback and progress tracking.
+checkpoint_manager.py - APFS CoW & Git State Checkpoint Engine for AnD os.
+Combines Apple File System copy-on-write cloning (instant; disk space is
+shared with the source until writes diverge) with Git SHA and working-tree
+delta analysis. Rollback restores the files present in the snapshot — it
+does NOT cover changes outside the vault or untracked external state.
 
 Commands:
   create <name>   - Take instant CoW snapshot and record git delta

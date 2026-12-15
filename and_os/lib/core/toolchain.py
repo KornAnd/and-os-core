@@ -12,8 +12,15 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
+from and_os.lib.core.root_config import resolve_vault_root
+
 class ToolchainManager:
-    VAULT_ROOT = Path(os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
+    # TC-2 (13.12 kernel audit, Rule #55 SSoT): root resolution delegates to
+    # root_config — the canonical marker-validated resolver with the same
+    # env-override contract. Pre-fix: unvalidated `env or ../../..` — it
+    # could diverge from root_config (a dir valid per one resolver was
+    # invalid per the other) and trusted the env blindly.
+    VAULT_ROOT = Path(resolve_vault_root())
     CONFIG_PATH = VAULT_ROOT / "and_os/etc/toolchain.lock.json"
     CANONICAL_VENV = VAULT_ROOT / "and_os/.venv"
     CANONICAL_PY = CANONICAL_VENV / "bin/python"
@@ -42,6 +49,13 @@ class ToolchainManager:
         Rule #68 Fail-Safe Gate:
         Checks if current process runs under canonical Python 3.12.x.
         If not and auto_reexec=True, transparently re-executes current script under .venv.
+
+        TC-1 (13.12 kernel audit): (1) an attempt counter caps the re-exec
+        at ONE hop — a canonical venv whose python is NOT 3.12 (or a broken
+        exec) used to loop FOREVER re-exec'ing into itself; (2) the target
+        venv is derived from THIS manager's root — a custom vault_root used
+        to re-exec into the DEFAULT venv (wrong interpreter for the custom
+        root).
         """
         v = sys.version_info
         is_canonical = (v.major == 3 and v.minor == 12)
@@ -51,15 +65,30 @@ class ToolchainManager:
         if not auto_reexec:
             return False
 
-        # Check if canonical venv exists
-        if self.CANONICAL_PY.exists():
-            # Transparently replace current process with .venv python
-            args = [str(self.CANONICAL_PY)] + sys.argv
+        # TC-1: one attempt per process tree, then fail LOUD (never loop).
+        try:
+            attempts = int(os.environ.get("AND_TOOLCHAIN_REEXEC_ATTEMPTS", "0"))
+        except ValueError:
+            attempts = 0
+        if attempts >= 1:
+            sys.stderr.write(
+                f"[toolchain] ERROR: re-exec already attempted once and the "
+                f"process still runs Python {v.major}.{v.minor}.{v.micro} — "
+                f"refusing to re-exec again (loop guard). The canonical venv "
+                f"interpreter is NOT Python 3.12.x; fix the venv.\n")
+            return False
+
+        # TC-1: THIS root's venv (not the class-level default).
+        canonical_venv = self.root / "and_os" / ".venv"
+        canonical_py = canonical_venv / "bin" / "python"
+        if canonical_py.exists():
+            args = [str(canonical_py)] + sys.argv
             env = os.environ.copy()
-            env["VIRTUAL_ENV"] = str(self.CANONICAL_VENV)
-            env["PATH"] = f"{self.CANONICAL_VENV / 'bin'}:{env.get('PATH', '')}"
+            env["VIRTUAL_ENV"] = str(canonical_venv)
+            env["PATH"] = f"{canonical_venv / 'bin'}:{env.get('PATH', '')}"
+            env["AND_TOOLCHAIN_REEXEC_ATTEMPTS"] = str(attempts + 1)
             try:
-                os.execve(str(self.CANONICAL_PY), args, env)
+                os.execve(str(canonical_py), args, env)
             except Exception as e:
                 sys.stderr.write(f"⚠️ [Toolchain] Failed to re-exec under canonical venv: {e}\n")
                 return False

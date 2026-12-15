@@ -1,6 +1,6 @@
 """
 workflow_descriptor.py — Deterministic Skill Workflow Binding & Execution Engine
-AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Microkernel Workflows)
+AnD os v1.10.0 — Core Architecture Layer (Unix-Grade Microkernel Workflows)
 
 Defines:
   - StepDescriptor: Atomic step bound to an OperationRequest or deterministic handler
@@ -12,6 +12,7 @@ Defines:
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 import time
 import uuid
@@ -93,6 +94,11 @@ class WorkflowEngine:
           - Validates each step's postconditions and declared DoD.
           - On failure: triggers compensation steps for completed steps in reverse order.
           - Persists execution state to CoreMetadataStore under 'workflow.<workflow_id>'.
+
+        IDEMPOTENCY HONESTY (W-6, 13.12 kernel audit): idempotency_prefix
+        only TAGS the journal provenance of each step request — the
+        dispatcher performs NO dedup, so re-invoking execute_workflow
+        RE-EXECUTES every step. Exactly-once is the caller's contract.
         """
         run_id = f"wf_run_{uuid.uuid4().hex[:10]}"
         prefix = idempotency_prefix or run_id
@@ -100,11 +106,22 @@ class WorkflowEngine:
         completed_steps: List[Tuple[StepDescriptor, OperationResult]] = []
         step_records: Dict[str, StepExecutionRecord] = {}
 
-        emit_event(
-            event_type="WORKFLOW_STARTED",
-            payload={"workflow_id": workflow.workflow_id, "run_id": run_id, "step_count": len(workflow.steps)},
-            source=caller
-        )
+        # W-1 (13.12 kernel audit): journal emission is OBSERVABILITY, not
+        # a precondition. Pre-fix an unguarded emit_event(abort) here killed
+        # a workflow that had done nothing yet, and the FINISHED emit could
+        # RAISE after a fully-executed successful workflow. Both are now
+        # best-effort with a loud warning (the workflow outcome is decided
+        # by the steps, not by the journal's health).
+        try:
+            emit_event(
+                event_type="WORKFLOW_STARTED",
+                payload={"workflow_id": workflow.workflow_id, "run_id": run_id, "step_count": len(workflow.steps)},
+                source=caller
+            )
+        except Exception as err:
+            sys.stderr.write(
+                f"[workflow_descriptor] WARNING: WORKFLOW_STARTED journal emit "
+                f"failed ({type(err).__name__}: {err}) — workflow continues\n")
 
         overall_success = True
         failure_reason = None
@@ -144,6 +161,12 @@ class WorkflowEngine:
                 rec.error = f"DoD verification failed. Missing evidence keys: {missing_dod}"
                 overall_success = False
                 failure_reason = rec.error
+                # W-3 (13.12 kernel audit): the operation SUCCEEDED — its
+                # side effects ARE committed; DoD failed on missing EVIDENCE.
+                # Pre-fix the step never entered completed_steps, so its
+                # compensation never ran (partial-state window). Feed it to
+                # the rollback loop so the committed effects get compensated.
+                completed_steps.append((step, res))
                 break
 
             rec.status = StepStatus.COMPLETED
@@ -195,13 +218,23 @@ class WorkflowEngine:
 
         try:
             self.metadata_store.set(f"workflow.{workflow.workflow_id}.latest", workflow_state, source="workflow_engine")
-        except (KeyError, OSError, RuntimeError) as err:
+        except (KeyError, OSError, RuntimeError, sqlite3.Error) as err:
+            # W-2 (13.12 kernel audit): the catch MISSED sqlite3 errors —
+            # the actual failure mode of the store (a locked/corrupt
+            # core_state.db raised OperationalError straight through and
+            # crashed execute_workflow AFTER the work was done).
             sys.stderr.write(f"[workflow_descriptor] Notice storing metadata: {err}\n")
 
-        emit_event(
-            event_type="WORKFLOW_FINISHED",
-            payload={"workflow_id": workflow.workflow_id, "run_id": run_id, "success": overall_success, "elapsed_seconds": total_elapsed},
-            source=caller
-        )
+        # W-1: best-effort journal emit (see WORKFLOW_STARTED above).
+        try:
+            emit_event(
+                event_type="WORKFLOW_FINISHED",
+                payload={"workflow_id": workflow.workflow_id, "run_id": run_id, "success": overall_success, "elapsed_seconds": total_elapsed},
+                source=caller
+            )
+        except Exception as err:
+            sys.stderr.write(
+                f"[workflow_descriptor] WARNING: WORKFLOW_FINISHED journal emit "
+                f"failed ({type(err).__name__}: {err}) — outcome already decided\n")
 
         return workflow_state

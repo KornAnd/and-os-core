@@ -1,29 +1,14 @@
 """
-health_grid — Modular distributed health diagnostic and audit grid (AnD os v1.7.0).
+health_grid — Modular distributed health diagnostic and audit grid (AnD os v1.10.0).
 Concentric security rings architecture (Ring 0 - Ring 4).
 """
 
-from typing import Dict, Any
-
-class BaseProbeResult:
-    def __init__(self, name: str, ring: int = 0):
-        self.name = name
-        self.ring = ring
-        self.passed = True
-        self.issues_count = 0
-        self.errors = []
-        self.warnings = []
-        self.details = {}
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "name": self.name,
-            "ring": self.ring,
-            "passed": self.passed,
-            "issues_count": self.issues_count,
-            "errors": self.errors,
-            "warnings": self.warnings,
-            "details": self.details
-        }
+# BaseProbeResult re-exported from the leaf module _base (F5 07.12:
+# the class used to be defined here, which together with the trailing
+# clean_code_probe import formed an __init__-level import cycle that
+# worked only by initialization order).
+from and_os.lib.health_grid._base import BaseProbeResult
 
 from .clean_code_probe import CleanCodeProbe
+
+__all__ = ["BaseProbeResult", "CleanCodeProbe"]

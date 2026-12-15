@@ -1,11 +1,28 @@
 {
-  "activeVersion": "1.7.0",
-  "releaseDate": "2026-12-04",
+  "activeVersion": "1.10.0",
+  "releaseDate": "2026-12-13",
   "status": "PRODUCTION_RELEASE",
   "releases": [
     {
+      "version": "1.8.0",
+      "release_date": "2026-12-12",
+      "release_type": "MINOR",
+      "summary": "AnD os v1.8.0: the system-hardening + observability + registry-rotation wave (post self-audit 09.12 + skills-audit 10.12).",
+      "changes": [
+        "D1 error-classifier: the G0 unclassified 23.2% -> 10.9% (G10_CODE_RUNTIME + the G_AGENT_REPORT narration fallback)",
+        "A1 m4-recall alignment + the m4b recall-event metric (the r4 Pre-flight Recall hook the MEASURABLE)",
+        "the canary pre-check (process-scan): the concurrent-runner misattribution closed",
+        "the registry INDEX rotation 95KB -> 3.6KB: the notes + the status-cells (rows 2-6) -> per-module changelogs",
+        "the WIP budget-gate fail-closed",
+        "the skills audit: routing_roi DEPRECATED + 7 dormant -> REVIEW (the 53=53=53=53=53 connection)",
+        "the Rule #3 de-Cyrillic (opt/terminal): the grid contract language-gate GREEN"
+      ],
+      "git_commit_sha": "sovereign_vault",
+      "affected_components": "core"
+    },
+    {
       "version": "1.7.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "AnD os v1.7.0: волна governance и routing SSoT",
       "changes": [
@@ -20,7 +37,7 @@
     },
     {
       "version": "1.6.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "AnD os 1.6 — the Obsidian plugin development contour lands (obsidian-plugin-core governance + ftrack-dashboard 1.0.0 STABLE + health-sport stage 3.5) and the supervisor facade architecture (2063->754 facade + 4 submodules, cutover, 2020 app-zone tests); CLI discipline core 0.2.0 (ADR-005: thin client, no cold launch, bounded calls — 1012 Electron boots/2 days -> 0, the window-over-windows symptom closed)",
       "changes": [
@@ -36,7 +53,7 @@
     },
     {
       "version": "1.5.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "AnD os 1.5 — deep-audit repair wave closeout (25-26.11): D-11 deadman watchdog DEPLOYED (launchd StartInterval 300, independent socket + state-freshness probe, cooldown-gated respawn), supervisor P1 hardening (kill drill 2: 15/15 HEALTHY, 0 double-spawn), sys_cli S-01..S-16 (strict args, phantom --deep removed, fallback exit 2, stale gantt plists -> supervisor), data channels 68->75 + var_compact +3 zones, 53 new tests (6 files), L4 context spec-dangles 0, F-B10 kernel provenance established (v1.4.0 release)",
       "changes": [
@@ -56,7 +73,7 @@
     },
     {
       "version": "1.4.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "AnD os 1.4 — deep-audit closeout: memory_dream hardening (atomic db, O_EXCL lock, lock-free dry-run), Rule #75 2-attempt loop breaker as machine gate + T0 promotion, T5b threat-db-update, T10 doc line-index + quick_verify phase 11, SYSTEM_MAP SSoT repair (82/82), contract_probe tokenize fix",
       "changes": [
@@ -75,7 +92,7 @@
     },
     {
       "version": "1.3.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "AnD os 1.3 — deep audit closeout and gate-integrity kernel fix: sys_cli hooks now detects always-allow edit-star permission-table bypasses (17.11/22.11 false-green class eliminated), P1-1 bypass rows removed in 2 cycles, dead-host MCP disabled, pyc and wikilink-gate incidents closed, security baseline re-frozen (194, CLEAN)",
       "changes": [
@@ -93,7 +110,7 @@
     },
     {
       "version": "1.0.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "AnD os 1.0 — the first stable release; the 9.x development series is closed (audit R4 fully closed: P1-P12 + B1/B2/B3)",
       "changes": [
@@ -107,7 +124,7 @@
     },
     {
       "version": "9.5.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Hermetic Production Toolchain, Python 3.12.11 LTS via uv, Rule #68 Environment Parity Invariant, and Phase 0 Pre-Flight Gate",
       "changes": [
@@ -118,7 +135,7 @@
     },
     {
       "version": "9.4.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Monolithic Obsidian Vault Engine (and_os/lib/vault/), Zero-Breakage Shims, MCP vault_move atomic link cascade, vfs_sentinel WebDAV hygiene hook, and Phase 3 verification guard.",
       "changes": [
@@ -134,7 +151,7 @@
     },
     {
       "version": "9.3.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Unified 65 Skills Mesh, Remotely Save WebDAV exclusion, and trailing dot/space duplicate safe isolation.",
       "changes": [
@@ -148,7 +165,7 @@
     },
     {
       "version": "9.2.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Sovereign Systems Architect Engine and Domain Anchor Beacons.",
       "changes": [
@@ -161,7 +178,7 @@
     },
     {
       "version": "9.1.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Automated Telegram Channels Ingestion Engine and Executive Career Radar.",
       "changes": [
@@ -174,7 +191,7 @@
     },
     {
       "version": "9.0.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Universal Session Gate, Hardware PreToolUse Hook, and Subagent Handoff Protocol.",
       "changes": [
@@ -188,7 +205,7 @@
     },
     {
       "version": "8.5.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "ECC Deep Integration & Autonomous Infrastructure Expansion: Continuous Learning Engine, Context Budget Guard, Build Error Resolver, Ring 5 DoD Gate, and Apple/CG Engineering Tooling.",
       "changes": [
@@ -206,7 +223,7 @@
     },
     {
       "version": "8.4.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Context Budget Guard, Build Error Resolver, Codemap AST Engine, and Video QC Harness.",
       "changes": [
@@ -220,7 +237,7 @@
     },
     {
       "version": "8.3.1",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Master Security & Vault Access Invariant Remediation: unified safe I/O gateway, prompt guard integration, clean architecture across opt/apps, and GDrive purge.",
       "changes": [
@@ -238,7 +255,7 @@
     },
     {
       "version": "8.3.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Full ecosystem Clean Architecture overhaul (unclebob/ub-mode): zero silent exceptions, core supervisor IPC decomposition, and automated evolution gate.",
       "changes": [
@@ -254,7 +271,7 @@
     },
     {
       "version": "8.2.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Integration of mcp-vault-guard and hybrid animatic director with Target Framework Gate.",
       "changes": [
@@ -271,7 +288,7 @@
     },
     {
       "version": "8.1.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Full release with Rules #0-#64, 50 skills, and multi-project decoupled architecture.",
       "changes": [
@@ -284,7 +301,7 @@
     },
     {
       "version": "7.6.0",
-      "release_date": "2026-12-04",
+      "release_date": "2026-12-12",
       "release_type": "MINOR",
       "summary": "Foundational AnD os Architecture: Initial 9-Island topology, native macOS FSEvents VFS Sentinel, SQLite metadata indexing, and Pulsar ecosystem baseline.",
       "changes": [

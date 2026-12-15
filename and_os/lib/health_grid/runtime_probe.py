@@ -61,18 +61,13 @@ class RuntimeProbe:
             issues += len(comfy_violations)
             result.warnings.append(f"Paid SaaS nodes detected in ComfyUI workflows: {comfy_violations}")
 
-        # 3. macOS LaunchAgents and network ports (:8087, :8092)
-        target_ports = [
-            (8087, "Pulsar Mars Gantt Web UI"),
-            (8092, "Pulsar Kot Gantt Web UI")
-        ]
+        # 3. Service ports — REMOVED (audit M-K12, 13.14): the hardcoded
+        # gantt pair predated the 23.11 merge, the contours are ON-DEMAND
+        # (their ports are legitimately closed most of the time), and the
+        # collected statuses gated nothing (decorative). Service liveness
+        # is the supervisor's contract (state mesh + deadman); the payload
+        # key stays for schema compatibility.
         port_statuses = {}
-        for port, name in target_ports:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(0.5)
-            code = sock.connect_ex(("127.0.0.1", port))
-            sock.close()
-            port_statuses[port] = (code == 0)
 
         # 4. System event bus and supervisor
         bus_script = os.path.join(vault_root, "and_os", "bin", "sys_bus.py")
@@ -83,6 +78,29 @@ class RuntimeProbe:
         if not bus_ok:
             issues += 1
             result.errors.append("sys_bus.py or and_supervisor.py not found")
+        else:
+            # M-K12 (audit 13.14): file EXISTENCE is not a writable bus —
+            # probe the journal area for real: append-open the journal
+            # (zero bytes written; the read-only contract holds) + the
+            # lock flock, non-blocking. ENOSPC/EPERM now read as errors.
+            try:
+                import fcntl as _fcntl
+                lock_path = os.path.join(vault_root, "and_os", "var",
+                                         "events.lock")
+                with open(events_file, "a", encoding="utf-8") as _jf:
+                    _jf.flush()
+                _lf = open(lock_path, "a", encoding="utf-8")
+                try:
+                    _fcntl.flock(_lf.fileno(),
+                                 _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+                    _fcntl.flock(_lf.fileno(), _fcntl.LOCK_UN)
+                finally:
+                    _lf.close()
+            except OSError as bus_err:
+                bus_ok = False
+                issues += 1
+                result.errors.append(
+                    f"sys_bus journal area NOT writable: {bus_err}")
 
         # 5. Island 8 (AND_Terminal)
         term_dir = os.path.expanduser("./pulsar/AND_Terminal")
@@ -107,7 +125,11 @@ class RuntimeProbe:
                 issues += 1
                 result.errors.append("quick_knowledge_db.json is corrupted")
 
-        # 7. Passive VFS Daemon check; audit is strictly read-only
+        # 7. Passive VFS Daemon check; audit is strictly read-only.
+        # M-K12 (audit 13.14): zombie-aware liveness via the shared
+        # primitive — bare kill-0 reads a <defunct> as "running" (the
+        # 22.11 grid blindness the supervisor fixed for itself but the
+        # grid never adopted).
         vfs_pid_file = os.path.join(vault_root, "and_os", "var", "vfs_daemon.pid")
         vfs_running = False
         vfs_status = "pid_file_missing"
@@ -118,11 +140,20 @@ class RuntimeProbe:
                 if pid <= 0:
                     vfs_status = "invalid_pid"
                 else:
-                    os.kill(pid, 0)
-                    vfs_running = True
-                    vfs_status = "running"
+                    _sbin = os.path.join(vault_root, "and_os", "sbin")
+                    if _sbin not in sys.path:
+                        sys.path.insert(0, _sbin)
+                    import vfs_common as _vfs_common
+                    if _vfs_common.pid_is_healthy(pid):
+                        vfs_running = True
+                        vfs_status = "running"
+                    else:
+                        # kill-0 saw it, ps says defunct/dead/foreign.
+                        vfs_status = "not_healthy"
             except ProcessLookupError:
                 vfs_status = "stale_pid"
+            except ValueError:
+                vfs_status = "invalid_pid"
             except PermissionError:
                 vfs_status = "permission_denied"
         # 7.5 Supervisor State Freshness Gate (audit R2, WI-2.5): the live

@@ -88,13 +88,33 @@ def update_procfs() -> dict:
     # 5. Write islands.stat
     islands_stat_path = os.path.join(DIR_PROC, "islands.stat")
     states = load_states()
+
+    def _domain_status(domain: str, default: str = "OK") -> str:
+        """PF-2 (13.12 kernel audit): a non-dict domain value used to raise
+        AttributeError MID-write (sys.stat and daemons.stat already written
+        — a partial snapshot with no error surfaced). A malformed value is
+        now surfaced honestly as MALFORMED; missing keeps the default."""
+        val = states.get(domain)
+        if isinstance(val, dict):
+            return val.get("status", default)
+        if val is None:
+            return default
+        return "MALFORMED"
+
     with open(islands_stat_path, "w", encoding="utf-8") as f:
         f.write(f"# AnD os 9 Islands Matrix ({now})\n")
+        # PF-1 (13.12 kernel audit): honesty labeling. Only 3 rows are
+        # COMPUTED from a live source; the other 6 are DECLARED constants
+        # (they assert the island's existence/class, not its current
+        # health). The header states which is which so no consumer reads
+        # a static literal as a measured fact.
+        f.write("# LIVE (computed): 3_ta_bu=domain-state, 5_Studio=domain-state, 8_terminal=daemon-probe\n")
+        f.write("# STATIC (declared, NOT measured): 1_knowledge, 2_cg_core, 4_story, 6_and_os, 7_pulsar_3d, 9_xcode_ios\n")
         f.write("1_knowledge=ACTIVE\n")
         f.write("2_cg_core=ACTIVE\n")
-        f.write(f"3_ta_bu={states.get('ta_bu', {}).get('status', 'OK')}\n")
+        f.write(f"3_ta_bu={_domain_status('ta_bu')}\n")
         f.write("4_story=ACTIVE\n")
-        f.write(f"5_Studio={states.get('work_mars', {}).get('status', 'OK')}\n")
+        f.write(f"5_Studio={_domain_status('work_mars')}\n")
         f.write("6_and_os=SOVEREIGN_CORE\n")
         f.write(f"7_pulsar_3d=ACTIVE\n")
         f.write(f"8_terminal={'ACTIVE' if daemons['terminal_web']['status'] == 'UP' else 'STANDBY'}\n")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-context_mode_manager.py - Context Mode Switcher for AnD os v1.7.0.
+context_mode_manager.py - Context Mode Switcher for AnD os v1.10.0.
 Manages active behavioral presets (dev, research, review) for LLM agents.
 """
 

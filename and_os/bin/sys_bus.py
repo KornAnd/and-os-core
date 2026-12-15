@@ -46,6 +46,11 @@ def main():
     p_list = subparsers.add_parser("list", help="Show the latest events")
     p_list.add_argument("-n", "--count", type=int, default=20, help="Number of lines")
     p_list.add_argument("--type", "-t", default=None, help="Filter by type")
+    p_list.add_argument("--json", action="store_true",
+                        help="JSON array output (the sys_cli facade "
+                             "forwards this flag — audit M-K6: the adapter "
+                             "lacked it, so `sys_cli event list --json` "
+                             "died with argparse exit 2)")
 
     subparsers.add_parser("clear", help="Clear the event journal")
 
@@ -56,6 +61,10 @@ def main():
         print(f"🟢 Event emitted [{rec['event_id']}]: {rec['type']} from {rec['source']}")
     elif args.command == "list":
         events = list_events(args.count, args.type)
+        if args.json:
+            # M-K6 (audit 13.14): the documented JSON contract.
+            print(json.dumps(events, ensure_ascii=False, indent=2))
+            return
         if not events:
             print("⚪ The event journal is empty.")
             return

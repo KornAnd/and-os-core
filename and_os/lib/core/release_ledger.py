@@ -12,12 +12,17 @@ Principles:
 """
 
 import os
+import re
 import sys
 import json
 import sqlite3
 import subprocess
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Tuple
+
+# R-1 (13.12 kernel audit): canonical release-version form (the ledger
+# HEAD is the parity sentinel — arbitrary text must not become it).
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 VAULT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "../../.."))
@@ -28,7 +33,12 @@ SYSTEM_JSON_PATH = os.path.join(VAULT_ROOT, "system.json")
 
 
 def get_db_connection() -> sqlite3.Connection:
-    """Returns a thread-safe connection with WAL mode enabled."""
+    """Returns a NEW per-call connection with WAL mode enabled.
+
+    The connection object is NOT thread-safe (no check_same_thread=False,
+    no internal locking): callers must not share one connection across
+    threads. WAL provides file-level read/write concurrency between
+    separate connections, not thread-safety of a single connection."""
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
@@ -86,13 +96,54 @@ def record_release(
 ) -> Dict[str, Any]:
     """
     Records a release entry into SQLite and syncs JSON + CHANGELOG projections.
+
+    VERSION HONESTY (R-1, 13.12 kernel audit): the ledger HEAD is the
+    parity sentinel — verify_release_parity() compares it against
+    system.json. Pre-fix ANY caller-supplied string became the sentinel
+    unvalidated. This guard enforces the canonical X.Y.Z form (fail
+    closed on anything else); semantic correctness of the number itself
+    stays the CALLER's responsibility — the parity guard is the
+    enforcement point that catches a wrong-but-well-formed sentinel.
     """
+    # R-1 (13.12 kernel audit): canonical semver form only.
+    if not isinstance(version, str) or not _SEMVER_RE.match(version):
+        raise ValueError(
+            f"record_release: version {version!r} is not a canonical "
+            f"X.Y.Z semver — the ledger HEAD is the parity sentinel and "
+            f"must not be arbitrary text."
+        )
     init_db()
     r_date = release_date or datetime.now().strftime("%Y-%m-%d")
     sha = git_sha or get_current_git_sha()
     aff = affected_components or "core"
 
     with get_db_connection() as conn:
+        # R-3 (13.12 kernel audit): INSERT OR REPLACE silently DESTROYED
+        # row history (no append-only trail; created_at reset on every
+        # correction). The outgoing row is now preserved in
+        # system_releases_history BEFORE the replace — primary-table reads
+        # unchanged, the audit trail survives.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS system_releases_history (
+                version TEXT NOT NULL,
+                release_date TEXT,
+                release_type TEXT,
+                summary TEXT,
+                changes_json TEXT,
+                git_commit_sha TEXT,
+                affected_components TEXT,
+                original_created_at TIMESTAMP,
+                replaced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.execute("""
+            INSERT INTO system_releases_history
+                (version, release_date, release_type, summary, changes_json,
+                 git_commit_sha, affected_components, original_created_at)
+            SELECT version, release_date, release_type, summary, changes_json,
+                   git_commit_sha, affected_components, created_at
+            FROM system_releases WHERE version = ?
+        """, (version,))
         conn.execute("""
             INSERT OR REPLACE INTO system_releases 
             (version, release_date, release_type, summary, changes_json, git_commit_sha, affected_components)
@@ -137,7 +188,7 @@ def get_compact_motd_summary() -> str:
     """Returns a token-efficient single-line summary (<30 tokens) for MOTD and agent headers."""
     latest = get_latest_release()
     if not latest:
-        return "AnD os v1.7.0 (Production Release)"
+        return "AnD os v1.10.0 (Production Release)"
     return f"v{latest['version']} ({latest['release_date']}): {latest['summary']}"
 
 
@@ -268,15 +319,16 @@ def verify_release_parity() -> Tuple[bool, str]:
             latest = get_latest_release()
         
         if not latest:
-            # Fallback to checking system.json alone in headless/standalone environments
-            if os.path.exists(SYSTEM_JSON_PATH):
-                try:
-                    with open(SYSTEM_JSON_PATH, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                        return True, f"Version verified from system.json: v{data.get('version')}"
-                except Exception as e:
-                    return False, f"Failed to read system.json: {e}"
-            return False, "Release ledger is empty. No releases recorded."
+            # R-2 (13.12 kernel audit): fail CLOSED. The pre-fix fallback
+            # returned True from system.json ALONE — a fabricated green
+            # with NOTHING compared ("parity guard fails open when the
+            # ledger is empty"). Unverifiable parity is a FAILURE, loudly;
+            # it is not a pass.
+            return False, (
+                "Release ledger is empty (auto-seed found no usable "
+                "RELEASE_LEDGER.json) — parity CANNOT be verified; "
+                "fail-closed, not a pass."
+            )
 
     ledger_ver = latest["version"]
     system_json_ver = None
@@ -287,6 +339,14 @@ def verify_release_parity() -> Tuple[bool, str]:
                 system_json_ver = data.get("version")
         except Exception as e:
             return False, f"Failed to read system.json: {e}"
+
+    # R-2: an unreadable/absent version field is NOT a parity match —
+    # the pre-fix code compared against None and could report "vNone".
+    if system_json_ver is None:
+        return False, (
+            "system.json has no readable 'version' field — parity "
+            "unverifiable (fail closed)."
+        )
 
     if ledger_ver != system_json_ver:
         return False, f"Version mismatch: system.json is '{system_json_ver}', but ledger HEAD is '{ledger_ver}'"

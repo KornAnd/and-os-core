@@ -22,6 +22,10 @@ over a 30-day window and computes four deterministic signals:
   (b2) same command signature failing 2+ times in ONE session (23.11,
        Rule #75 enforcement S5) -> repeat-attempt loop candidate
   (c) file edited 5+ times in the window       -> conventions undocumented
+  (d) and_os/ mutated in a session with NO full run_tests.py run in that
+      session (12.12 full-suite cleanup lesson) -> closeout coverage gap:
+      a subset run was reported as if it were the suite, while the real
+      full suite held failures the subset never touched (T12 item 5)
 
 Advisory by contract (same class as Ring 2.9 adherence_probe): the signals
 are candidates for a new skill/rule/section, never defects. issues_count
@@ -79,6 +83,36 @@ def _command_signature(command):
     head = _redact(tokens[0])
     first_arg = _redact(tokens[1]) if len(tokens) > 1 else ""
     return head, first_arg, len(tokens) - 1
+
+
+RUN_TESTS_SCRIPT = "run_tests.py"
+# Pipeline separators: everything after the first one is shell syntax.
+_SHELL_PIPE_RE = re.compile(r"[|;&]")
+# Redirections (2>&1, >file, <file) are shell syntax, not test targets.
+_REDIRECT_RE = re.compile(r"\d?>&\d|\d?>|\d?<")
+
+
+def _suite_run_kind(command):
+    """'full' | 'targeted' | None — classify a run_tests.py invocation.
+
+    'full' = the canonical whole-suite runner invoked with no argument
+    after the script path (redirections/pipes are shell syntax, not
+    targets); 'targeted' = any non-flag token follows the script (a test
+    path/file/node, or a value flag like -k). None = the command does not
+    invoke run_tests.py at all. Advisory surface only: a command that
+    merely MENTIONS the script (grep/echo) counts as a run — the signal
+    is a closeout-coverage probe, not an audit log.
+    """
+    if not command or RUN_TESTS_SCRIPT not in str(command):
+        return None
+    tail = str(command).split(RUN_TESTS_SCRIPT, 1)[1]
+    tail = _SHELL_PIPE_RE.split(tail)[0]
+    tail = _REDIRECT_RE.sub(" ", tail)
+    for tok in tail.split():
+        tok = tok.strip("\"'")
+        if tok and not tok.startswith("-"):
+            return "targeted"
+    return "full"
 
 
 def _normalize_name(tool):
@@ -171,7 +205,21 @@ def _reindex_action(vault_root, rel_path):
     The drift tier is actionable by contract: every candidate carries the
     exact next step (read the symbol map instead of the file, build the
     index for a new module, or shrink the file).
+
+    R7 (W-PATH-AUDIT-1211, GO 11.12): files OUTSIDE the vault index zone
+    (the 231x re-read evidence class: a 6058-line pulsar script) cannot
+    be auto-indexed — the vault indexers are zone-bound by Rule #71.
+    For them the action is a BLOCKING directive: offset reads only
+    (read start/end), never a whole-file re-read; a persistent drift on
+    such a file is a request to its owner project to ship a symbol map.
     """
+    # _rel() returns an absolute path for out-of-vault files and a
+    # vault-relative path for in-vault ones — that is the zone test.
+    if os.path.isabs(rel_path):
+        return ("BLOCKING (R7): file is outside the vault index zone and "
+                "cannot be indexed here — read by offset only (read "
+                "start/end), never whole-file; for persistent drift, ask "
+                "the owning project to ship a symbol map beside the module")
     if rel_path.endswith(".py"):
         index_path = os.path.join(vault_root, CODE_INDEX_REL)
         indexed = False
@@ -221,6 +269,9 @@ def _collect(vault_root, db_path, days):
     fails = defaultdict(lambda: {"fails": 0, "sessions": set()})
     intra_fails = Counter()  # (sig, session_id) -> count  (Rule #75, 23.11)
     edits = Counter()
+    # (d) per-session closeout coverage (T12 item 5, 12.12 lesson):
+    # and_os edits vs full/targeted run_tests.py invocations.
+    suite = defaultdict(lambda: {"edits": 0, "full": 0, "targeted": 0})
     stats = {"query_errors": [], "corrupt_rows": 0}
     try:
         for session_id, _ts, tool, inp, status, error in \
@@ -232,6 +283,10 @@ def _collect(vault_root, db_path, days):
                     rereads[(session_id, path)] += 1
             elif tool == "shell":
                 command = inp.get("command")
+                if command:
+                    kind = _suite_run_kind(command)
+                    if kind:
+                        suite[session_id][kind] += 1
                 if status == "error" and command:
                     if error and NON_FAILURE_ERROR_RE.search(str(error)):
                         continue  # user decision, not a failure
@@ -244,6 +299,10 @@ def _collect(vault_root, db_path, days):
                 path = inp.get("path")
                 if path:
                     edits[path] += 1
+                    rel = _rel(vault_root, path)
+                    if rel == "and_os" or \
+                            rel.startswith("and_os" + os.sep):
+                        suite[session_id]["edits"] += 1
     finally:
         con.close()
 
@@ -278,6 +337,18 @@ def _collect(vault_root, db_path, days):
         ({"path": _rel(vault_root, p), "count": n}
          for p, n in edits.items() if n >= HOT_EDIT_THRESHOLD),
         key=lambda c: (-c["count"], c["path"]))[:TOP_N]
+    # (d) closeout coverage gap (T12 item 5): and_os mutated in-session but
+    # the FULL suite never ran in that session. Targeted runs are reported
+    # as context — the 12.12 pattern was "subset green reported as suite
+    # green" while the full suite held 28 failures.
+    suite_cands = sorted(
+        ({"session": str(s)[-8:], "and_os_edits": v["edits"],
+          "targeted_runs": v["targeted"],
+          "action": "run the FULL suite before closeout: and_os/.venv/bin/"
+                    "python3 -B and_os/bin/run_tests.py (a subset run is "
+                    "not closeout evidence — T12 item 5)"}
+         for s, v in suite.items() if v["edits"] and not v["full"]),
+        key=lambda c: (-c["and_os_edits"], c["session"]))[:TOP_N]
 
     return {
         "db": db_path,
@@ -288,6 +359,7 @@ def _collect(vault_root, db_path, days):
         "failed_command_candidates": fail_cands,
         "intra_session_loop_candidates": loop_cands,
         "hot_edit_candidates": hot_cands,
+        "suite_coverage_candidates": suite_cands,
         "store_anomalies": stats,
     }
 
@@ -325,6 +397,9 @@ class SessionQualityProbe:
                 ("intra_session_loop_candidates",
                   "same command failing 2+ times in ONE session (Rule #75 loop)"),
                 ("hot_edit_candidates", "high edit frequency (undocumented conventions)"),
+                ("suite_coverage_candidates",
+                  "and_os/ mutation with no full-suite run in-session "
+                  "(T12 closeout coverage gap)"),
         ):
             cands = details[key]
             if cands:

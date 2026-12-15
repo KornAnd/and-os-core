@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 memory_canary.py — R1 Memory Effectiveness Canary (guide-analysis, 22.11).
-Part of AnD os v1.7.0 (and_os/bin/).
+Part of AnD os v1.10.0 (and_os/bin/).
 
 The memory pipeline has six stages (captured -> stored -> indexed ->
 retrievable -> injected -> effective). Rule #13 verifies only the first
@@ -63,8 +63,14 @@ def _remove_quick_db_entry(db_path, token):
             data["total_count"] = len(data["articles"])
             removed = len(data["articles"]) < before
         if removed:
-            with open(db_path, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, indent=2, ensure_ascii=False)
+            # M-M5 (audit 13.14): the atomic quick_db writer — a crash
+            # mid-write used to truncate the db (entries PERMANENTLY
+            # lost from the retrievable layer).
+            _here = os.path.dirname(os.path.abspath(__file__))
+            if _here not in sys.path:
+                sys.path.insert(0, _here)
+            from quick_db_io import write_quick_db
+            write_quick_db(db_path, data)
     except (OSError, TypeError) as err:
         errors.append(f"quick_db cleanup failed: {err}")
     if not removed and not errors:

@@ -1,20 +1,23 @@
 """
 operation_contract.py — Immutable Operation Contracts & Schema Validation
-AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Microkernel Contracts)
+AnD os v1.10.0 — Core Architecture Layer (Unix-Grade Microkernel Contracts)
 
 Defines:
   - Capability (allowlisted permissions: fs.read, fs.write, state.read, state.write, ipc.emit, proc.exec)
   - SideEffect (declared system impact: NONE, FS_MUTATION, STATE_MUTATION, EVENT_APPEND, PROCESS_SPAWN)
   - OperationError (normalized structured error record)
-  - OperationRequest (frozen invocation specification with idempotency & timeout)
+  - OperationRequest (frozen invocation specification; advisory idempotency key + timeout metadata)
   - OperationResult (frozen outcome record requiring non-empty postcondition evidence for success)
   - OperationSpec (immutable metadata and schema definition for an operation)
-  - Strict JSON Schema validator (stdlib-only subset: type, properties, required, additionalProperties, enum)
+  - Strict JSON Schema validator (stdlib-only enforced subset: type, properties, required,
+    additionalProperties, enum, items, minLength, maxLength, pattern, minimum, maximum,
+    minItems, maxItems; all other keywords are annotation-only and ignored)
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -55,8 +58,15 @@ class SchemaValidationError(ValueError):
 def validate_schema(data: Any, schema: Dict[str, Any], path: str = "payload") -> None:
     """
     Validates data against a deterministic subset of JSON Schema.
-    Supported keywords: type, properties, required, additionalProperties, enum.
-    Fails closed on unsupported keywords or type mismatches.
+    Enforced keywords: type, properties, required, additionalProperties,
+    enum, items, minLength, maxLength, pattern, minimum, maximum, minItems,
+    maxItems.
+    HONESTY (M-dispatch-1, 13.12 kernel audit): keywords OUTSIDE this set
+    (e.g. $ref, format, const, allOf, oneOf) are IGNORED, NOT enforced —
+    the pre-fix docstring claimed "fails closed on unsupported keywords"
+    while silently skipping them (a spec declaring minLength/pattern got
+    a false sense of validation). Only the enforced set above can fail a
+    validation; everything else is annotation-only.
     """
     if not isinstance(schema, dict):
         raise SchemaValidationError(f"Schema at '{path}' must be a dict.")
@@ -84,6 +94,56 @@ def validate_schema(data: Any, schema: Dict[str, Any], path: str = "payload") ->
         if not isinstance(data, py_type):
             raise SchemaValidationError(
                 f"Type mismatch at '{path}': expected '{expected_type}', got '{type(data).__name__}'."
+            )
+
+    # 1b. Scalar/container constraints (M-dispatch-1, 13.12 kernel audit:
+    # minLength/pattern/minimum/... were DECLARED-able but silently ignored;
+    # now the cheap standard constraints are actually enforced. Keywords
+    # outside the enforced set stay annotation-only — see docstring.)
+    if isinstance(data, str):
+        min_len = schema.get("minLength")
+        max_len = schema.get("maxLength")
+        if isinstance(min_len, int) and len(data) < min_len:
+            raise SchemaValidationError(
+                f"String at '{path}' is shorter than minLength={min_len}."
+            )
+        if isinstance(max_len, int) and len(data) > max_len:
+            raise SchemaValidationError(
+                f"String at '{path}' is longer than maxLength={max_len}."
+            )
+        pattern = schema.get("pattern")
+        if isinstance(pattern, str):
+            try:
+                compiled = re.compile(pattern)
+            except re.error as err:
+                raise SchemaValidationError(
+                    f"Schema 'pattern' at '{path}' is not a valid regex: {err}."
+                )
+            if not compiled.search(data):
+                raise SchemaValidationError(
+                    f"String at '{path}' does not match pattern '{pattern}'."
+                )
+    if isinstance(data, (int, float)) and not isinstance(data, bool):
+        minimum = schema.get("minimum")
+        maximum = schema.get("maximum")
+        if isinstance(minimum, (int, float)) and data < minimum:
+            raise SchemaValidationError(
+                f"Number at '{path}' is below minimum={minimum}."
+            )
+        if isinstance(maximum, (int, float)) and data > maximum:
+            raise SchemaValidationError(
+                f"Number at '{path}' is above maximum={maximum}."
+            )
+    if isinstance(data, list):
+        min_items = schema.get("minItems")
+        max_items = schema.get("maxItems")
+        if isinstance(min_items, int) and len(data) < min_items:
+            raise SchemaValidationError(
+                f"Array at '{path}' has fewer items than minItems={min_items}."
+            )
+        if isinstance(max_items, int) and len(data) > max_items:
+            raise SchemaValidationError(
+                f"Array at '{path}' has more items than maxItems={max_items}."
             )
 
     # 2. Enum validation
@@ -150,7 +210,12 @@ class OperationError:
 class OperationRequest:
     """
     Immutable specification of an operation invocation.
-    Guarantees idempotency and explicit execution parameters.
+    IDEMPOTENCY HONESTY (M-dispatch-3, 13.12 kernel audit): the
+    idempotency_key is ADVISORY provenance metadata carried into the
+    event journal — the dispatcher performs NO dedup and keeps NO
+    replay-cache, so re-invoking re-executes the handler. Exactly-once
+    semantics are the CALLER's responsibility. The pre-fix docstring's
+    "Guarantees idempotency" was a fabrication.
     """
     operation_id: str
     version: str
@@ -235,6 +300,9 @@ class OperationSpec:
     params_schema: Dict[str, Any] = field(default_factory=lambda: {"type": "object"})
     result_schema: Dict[str, Any] = field(default_factory=lambda: {"type": "object"})
     default_timeout: float = 30.0
+    # Advisory declaration ONLY (M-dispatch-3, 13.12 kernel audit): the
+    # dispatcher does not dedup replays; this field documents the
+    # HANDLER's natural idempotency for contract consumers.
     idempotent: bool = True
 
     def __post_init__(self):

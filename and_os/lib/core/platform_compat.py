@@ -71,12 +71,15 @@ def notify(title: str, message: str, subtitle: str = "") -> bool:
             sub_part = f'subtitle "{_apple_quote(subtitle)}"' if subtitle else ""
             script = (f'display notification "{_apple_quote(message)}" '
                       f'with title "{_apple_quote(title)}" {sub_part}')
-            subprocess.run(["osascript", "-e", script], capture_output=True, check=False)
-            return True
+            res = subprocess.run(["osascript", "-e", script], capture_output=True, check=False)
+            # PC-1 (13.12 kernel audit): report the REAL result — a failed
+            # osascript used to report True (false success on the
+            # notification channel).
+            return res.returncode == 0
         elif os_type == OS_LINUX:
             full_msg = f"{subtitle}\n{message}" if subtitle else message
-            subprocess.run(["notify-send", title, full_msg], capture_output=True, check=False)
-            return True
+            res = subprocess.run(["notify-send", title, full_msg], capture_output=True, check=False)
+            return res.returncode == 0
         elif os_type == OS_WINDOWS:
             ps_script = f"""
             [reflection.assembly]::loadwithpartialname('System.Windows.Forms') | Out-Null
@@ -85,8 +88,9 @@ def notify(title: str, message: str, subtitle: str = "") -> bool:
             $notify.visible = $true
             $notify.showballoontip(3000, '{_ps_quote(title)}', '{_ps_quote(message)}', [system.windows.forms.tooltipicon]::info)
             """
-            subprocess.run(["powershell", "-Command", ps_script], capture_output=True, check=False)
-            return True
+            res = subprocess.run(["powershell", "-Command", ps_script], capture_output=True, check=False)
+            # PC-1: real result, not an unconditional True.
+            return res.returncode == 0
     except (subprocess.SubprocessError, OSError) as err:
         sys.stderr.write(f"[platform_compat] Notice: notification failed: {err}\n")
     # Fallback: print to stderr
@@ -103,25 +107,28 @@ def open_browser(url: str) -> bool:
                 res = subprocess.run(["open", "-a", yandex_app, url], capture_output=True)
                 if res.returncode == 0:
                     return True
-            subprocess.run(["open", url], capture_output=True)
-            return True
+            # PC-1 (13.12 kernel audit): the default-browser fallback must
+            # report the REAL result (it used to return True unconditionally).
+            res = subprocess.run(["open", url], capture_output=True)
+            return res.returncode == 0
         elif os_type == OS_LINUX:
             # Check for yandex-browser-stable
             res = subprocess.run(["which", "yandex-browser-stable"], capture_output=True, text=True)
             if res.returncode == 0:
                 subprocess.Popen(["yandex-browser-stable", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return True
-            subprocess.run(["xdg-open", url], capture_output=True)
-            return True
+            # PC-1: real result for the xdg-open fallback.
+            res = subprocess.run(["xdg-open", url], capture_output=True)
+            return res.returncode == 0
         elif os_type == OS_WINDOWS:
-            webbrowser.open(url)
-            return True
+            # PC-1: webbrowser.open returns the REAL launch result.
+            return bool(webbrowser.open(url))
     except Exception:
         # 26.11 core audit s6: the fallback itself can fail — a failed
-        # open must report False, not success.
+        # open must report False, not success. PC-1: webbrowser.open's
+        # REAL return value decides (it was discarded, True returned).
         try:
-            webbrowser.open(url)
-            return True
+            return bool(webbrowser.open(url))
         except Exception:
             return False
     return False

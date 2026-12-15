@@ -6,7 +6,7 @@ Appends validated records to and_os/lib/skills/telemetry.md without
 loading the whole file into the LLM context.
 
 Canonical task row (11 fields, contract: system-audit/references/metrics.md):
-  - DATE | MODE | skill | task | route(ok|manual|missed) | ctx | iter | rework | result(new|reused) | K(+|-) | D(+|-)
+  - DATE | MODE | skill | task | route(ok|manual|missed|unrecorded) | ctx | iter | rework | result(new|reused|unrecorded) | K(+|-) | D(+|-)
 
 Auto-invocation rows (CLI invocations, not significant tasks) carry one
 extra trailing field:
@@ -134,8 +134,16 @@ CTX_BUDGET = {
     "STRATEGIC": {"work", "full"},
     "SYSTEM": {"min", "work", "compressed"},
 }
-ROUTES = ("ok", "manual", "missed")
-RESULTS = ("new", "reused")
+# 'unrecorded' sentinel (Stage-2 telemetry-honesty fix, 12.12): the old
+# defaults route='ok' / result='new' were OPTIMISTIC ASSUMPTIONS, not
+# measurements — the live journal degenerated to 423/423 route=ok and
+# 423/423 result=new (the F1 deeper form: effectiveness fields filled with
+# defaults, so reuse / route-miss were UNMEASURABLE). When the agent does
+# not explicitly assess, the field now records 'unrecorded' (honest) instead
+# of a fake-green default. D/K keep '-' (an honest under-claim, not fake
+# green). Effectiveness metrics count only explicitly-assessed values.
+ROUTES = ("ok", "manual", "missed", "unrecorded")
+RESULTS = ("new", "reused", "unrecorded")
 FLAGS = ("+", "-")
 KINDS = ("task", "invoke")
 LEGACY_RESULTS = {"success", "fail", "completed", "deployed", "done", "ok"}
@@ -152,9 +160,16 @@ def _normalize_result(result: str, kind):
 
     Legacy auto callers pass free-form status text ('success', ...);
     such rows are invocation rows, never task rows.
+
+    W-CORPUS-FIX-1211: task-row contract hardening — the journal contract is
+    12 fields and a kind-less task row is off-contract (audit 29.11; the CLI
+    path already defaults kind='task'). The Python API path previously let
+    kind=None fall through to an 11-field row (caught live by the Ring 2
+    Rules-Corpus validator on 10.12). Default it here so the writer can
+    NEVER emit an off-contract row, regardless of call path.
     """
     if result in RESULTS:
-        return result, kind
+        return result, (kind if kind is not None else "task")
     if result in LEGACY_RESULTS:
         return "new", ("invoke" if kind is None else kind)
     raise ValueError(
@@ -299,14 +314,15 @@ def main() -> int:
     parser.add_argument("--mode", type=str, choices=MODES, default="WORK")
     parser.add_argument("--skill", type=str, required=True, help="The primary skill / module used")
     parser.add_argument("--ctx", type=str, choices=CTX_LEVELS, default="min")
-    parser.add_argument("--route", type=str, default="ok",
+    parser.add_argument("--route", type=str, default="unrecorded",
                         help="ok = the router picked the right primary skill autonomously; "
                              "manual = the user named or corrected the skill; "
                              "missed = a domain skill was needed but never loaded (recall miss); "
-                             "legacy spellings (success, route=ok) normalize to ok")
+                             "unrecorded = NOT assessed (the honest default — say ok/manual/missed "
+                             "explicitly when you DO assess; legacy success/route=ok normalize to ok)")
     parser.add_argument("--iter", dest="iter_n", type=int, default=1)
     parser.add_argument("--rework", type=int, default=0)
-    parser.add_argument("--result", type=str, default="new", help="new | reused (legacy aliases map to an invoke row)")
+    parser.add_argument("--result", type=str, default="unrecorded", help="new | reused | unrecorded (the honest default is unrecorded = NOT assessed; say new/reused explicitly when you DO assess; legacy aliases map to an invoke row)")
     parser.add_argument("--k", type=str, choices=FLAGS, default="-",
                         help="+ only when knowledge was actually promoted")
     parser.add_argument("--d", type=str, choices=FLAGS, default="-",

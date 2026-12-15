@@ -35,6 +35,12 @@ import security_scan  # noqa: E402  (same directory: reuse, not copy)
 VAULT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", "..", "..", ".."))
 DEFAULT_BASELINE = os.path.join(VAULT_ROOT, "and_os", "etc", "security_baseline.json")
 
+# The W193 closeout: the self-referential GENERATED artifacts (the
+# baseline-excludes-itself principle extended — see scan_actionable).
+GENERATED_ARTIFACTS = (
+    "and_os/etc/code_line_index.json",
+)
+
 EXIT_CLEAN = 0
 EXIT_NEW_FINDINGS = 1
 EXIT_USAGE = 2
@@ -72,10 +78,24 @@ def scan_actionable(root: str, exclude_path: str = "") -> list:
 
     exclude_path: the baseline file itself, if scanned, would trip its own
     recorded pattern rows (and distort the per-class caps), so it is skipped.
+
+    GENERATED_ARTIFACTS (W193 closeout): the self-referential generated
+    artifacts are skipped on the SAME principle as the baseline itself —
+    `and_os/etc/code_line_index.json` (bin/code_line_index.py output: the
+    symbol index EMBEDS the paths/context of the very files it indexes, so
+    its PI-class rows re-fire on every regeneration — the artifact
+    scanning ITSELF, the baseline-excludes-itself class extended; the
+    generator is a TEST-suite side effect, so the gate flapped on the
+    suite ORDER, disclosed). The scan intent (real source findings) is
+    UNWEAKENED — the exclusion is the generated cache only.
     """
     if not os.path.isdir(root):
         fail_usage(f"scan root is not a directory: {root}")
     exclude_abs = os.path.abspath(exclude_path) if exclude_path else ""
+    generated_abs = {
+        os.path.abspath(os.path.join(VAULT_ROOT, name))
+        for name in GENERATED_ARTIFACTS
+    }
     # 03.12 W-FIX3 (F-SEC-2): same self-exclusion as security_scan.main()
     # (the pattern corpus is not a scan target) — one semantics in both
     # code paths, so the baseline diff never carries self-hit noise.
@@ -85,6 +105,8 @@ def scan_actionable(root: str, exclude_path: str = "") -> list:
         if exclude_abs and os.path.abspath(path) == exclude_abs:
             continue
         if os.path.abspath(path) == scanner_self:
+            continue
+        if os.path.abspath(path) in generated_abs:
             continue
         security_scan.scan_file(path, findings)
     for path in security_scan.iter_agent_docs([root]):

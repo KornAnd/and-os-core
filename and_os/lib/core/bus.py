@@ -1,6 +1,6 @@
 """
 bus.py — High-Performance, Atomic & Append-Only Event Journal for AnD os
-AnD os v1.7.0 — Core Architecture Layer (Unix-Grade Concurrency & Events)
+AnD os v1.10.0 — Core Architecture Layer (Unix-Grade Concurrency & Events)
 
 Features:
   - Atomic concurrent appends using POSIX advisory locks (fcntl.flock)
@@ -101,7 +101,8 @@ def emit_event(
             try:
                 with open(BUS_FILE, "a", encoding="utf-8") as f:
                     f.write(line)
-                _rotate_under_lock_if_needed(max_lines=DEFAULT_MAX_LINES)
+                _rotate_under_lock_if_needed(max_lines=DEFAULT_MAX_LINES,
+                                             max_bytes=DEFAULT_MAX_BYTES)
             finally:
                 _release_lock(lock_file.fileno())
     except Exception as e:
@@ -110,14 +111,21 @@ def emit_event(
     return event_record
 
 
-def _rotate_under_lock_if_needed(max_lines: int = DEFAULT_MAX_LINES) -> None:
-    """Internal helper to prune journal to max_lines under lock.
+def _rotate_under_lock_if_needed(max_lines: int = DEFAULT_MAX_LINES,
+                                 max_bytes: Optional[int] = None) -> None:
+    """Internal helper to prune journal under lock when EITHER threshold is
+    exceeded (line count or byte size).
+
+    M-dispatch-5 (13.12 kernel audit): DEFAULT_MAX_BYTES was DEAD CODE —
+    the docstring claimed "rotation when size OR line count threshold is
+    reached" but only the line axis was wired. The byte axis is now real:
+    a journal over max_bytes rotates even below max_lines.
 
     20.11 (F1): evicted rows are archived (preserved, not burned) - see
     _rotate_journal. The caller must already hold the journal lock.
     """
     try:
-        _rotate_journal(BUS_FILE, max_lines)
+        _rotate_journal(BUS_FILE, max_lines, max_bytes=max_bytes)
     except OSError as err:
         sys.stderr.write(f"[bus] Warning rotating bus file {BUS_FILE}: {err}\n")
 
@@ -159,31 +167,64 @@ def _relocate_old_bus_archives(journal_dir: str) -> None:
             sys.stderr.write(f"[bus] archive relocation failed: {name}: {err}\n")
 
 
-def _rotate_journal(bus_file: str, max_lines: int) -> None:
+def _rotate_journal(bus_file: str, max_lines: int,
+                    max_bytes: Optional[int] = None) -> None:
     """Bounded rotation of the event journal (Rule #72, F1 20.11).
 
-    When the journal exceeds max_lines, the oldest rows are NOT burned: they
-    are appended to the monthly archive events_YYYYMM.jsonl next to the
-    journal (so incident/post-rotation forensics stay available), and
-    archives older than the retention horizon are relocated to the system
-    home. The caller must hold the journal lock (the rotation is
-    temp+replace and must not race with appends).
+    When the journal exceeds max_lines OR max_bytes (M-dispatch-5, 13.12
+    kernel audit — the byte axis was dead code pre-fix), the oldest rows
+    are NOT burned: they are appended to the monthly archive
+    events_YYYYMM.jsonl next to the journal (so incident/post-rotation
+    forensics stay available), and archives older than the retention
+    horizon are relocated to the system home. Byte-triggered rotation
+    keeps the newest rows fitting under the byte budget (never zero —
+    at least the newest row always survives). The caller must hold the
+    journal lock (the rotation is temp+replace and must not race with
+    appends).
     """
     if not os.path.exists(bus_file):
         return
     with open(bus_file, "r", encoding="utf-8", errors="ignore") as f:
         lines = f.readlines()
-    if len(lines) <= max_lines:
+    over_lines = len(lines) > max_lines
+    over_bytes = False
+    if max_bytes is not None:
+        over_bytes = sum(len(ln.encode("utf-8", errors="ignore"))
+                         for ln in lines) > max_bytes
+    if not over_lines and not over_bytes:
         return
-    old = lines[: len(lines) - max_lines]
-    newest = lines[len(lines) - max_lines:]
+    if over_lines:
+        newest = lines[len(lines) - max_lines:]
+    else:
+        # Byte-triggered: keep the newest rows fitting under max_bytes.
+        newest = []
+        budget = 0
+        for ln in reversed(lines):
+            ln_bytes = len(ln.encode("utf-8", errors="ignore"))
+            if newest and budget + ln_bytes > max_bytes:
+                break
+            newest.append(ln)
+            budget += ln_bytes
+        newest.reverse()
+    old = lines[: len(lines) - len(newest)]
     month = _bus_archive_month(old[0], datetime.now(timezone.utc).strftime("%Y%m"))
     try:
         with open(os.path.join(os.path.dirname(bus_file), f"events_{month}.jsonl"),
                   "a", encoding="utf-8") as handle:
             handle.writelines(old)
+            handle.flush()
+            os.fsync(handle.fileno())
     except OSError as err:
-        sys.stderr.write(f"[bus] archive write failed for {bus_file}: {err}\n")
+        # M-6 (13.12 kernel audit): an archive failure ABORTS the rotation —
+        # the 20.11 "rotate, do not burn" contract. Pre-fix the temp+replace
+        # proceeded REGARDLESS, so evicted lines were BURNED when the archive
+        # write failed (the mass-deletion contract defeated under resource
+        # pressure). The journal stays untouched; the next append retries.
+        sys.stderr.write(
+            f"[bus] CRITICAL: archive write failed for {bus_file} — "
+            f"ROTATION ABORTED, {len(old)} evicted lines PRESERVED in the "
+            f"journal (rotate-do-not-burn): {err}\n")
+        return
     temp_path = bus_file + ".rot.tmp"
     with open(temp_path, "w", encoding="utf-8") as tf:
         tf.writelines(newest)
@@ -214,7 +255,15 @@ def get_recent_events(
                     lines = f.readlines()
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-    except Exception:
+    except Exception as err:
+        # M-7 (13.12 kernel audit): "unreadable" must be distinguishable
+        # from "empty". Pre-fix a bare `return []` made an I/O failure
+        # look like a quiet journal (the health probe saw silence and
+        # passed). Contract preserved (returns []), but the failure is
+        # now LOUD on stderr.
+        sys.stderr.write(
+            f"[bus] WARNING: journal read FAILED ({type(err).__name__}: {err})"
+            f" — returning [] is an INCOMPLETE read, not an empty journal\n")
         return []
 
     target_type = event_type.upper().strip() if event_type else None
@@ -239,17 +288,42 @@ def get_recent_events(
 
 
 def clear_events() -> bool:
-    """Safely clears event journal."""
+    """Safely clears event journal.
+
+    M-K10 (audit 13.14): ARCHIVE-BEFORE-CLEAR — clear was the one path
+    that burned the journal irrecoverably (truncate under lock, no copy),
+    contradicting the rotate-do-not-burn contract the rotation path
+    enforces (M-6, 20.11 F1). The current journal is appended to the
+    monthly archive under the SAME lock; an archive failure aborts the
+    clear (the journal stays, loud False).
+    """
     os.makedirs(DIR_VAR, exist_ok=True)
     lock_path = LOCK_FILE
     try:
         with open(lock_path, "w") as lock_file:
             _acquire_lock(lock_file.fileno())
             try:
+                # Archive the CURRENT journal before the burn (the
+                # rotate-do-not-burn contract — up to 1000 lines / 5 MB
+                # of forensics used to be destroyed irrecoverably here).
+                if os.path.exists(BUS_FILE) and os.path.getsize(BUS_FILE) > 0:
+                    month = datetime.now(timezone.utc).strftime("%Y%m")
+                    archive_path = os.path.join(
+                        os.path.dirname(BUS_FILE),
+                        f"events_{month}.jsonl")
+                    with open(BUS_FILE, "r", encoding="utf-8") as src, \
+                            open(archive_path, "a", encoding="utf-8") as dst:
+                        shutil.copyfileobj(src, dst)
+                        dst.flush()
+                        os.fsync(dst.fileno())
                 with open(BUS_FILE, "w", encoding="utf-8") as f:
                     f.truncate(0)
                 return True
             finally:
                 _release_lock(lock_file.fileno())
-    except Exception:
+    except Exception as err:
+        # M-7 (13.12 kernel audit): the False verdict stays, but the REASON
+        # is surfaced (pre-fix: silent False — operator couldn't tell why).
+        sys.stderr.write(
+            f"[bus] WARNING: clear_events FAILED ({type(err).__name__}: {err})\n")
         return False

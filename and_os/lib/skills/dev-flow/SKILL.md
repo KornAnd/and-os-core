@@ -1,17 +1,17 @@
 ---
 name: dev-flow
 description: "Use when planning multi-step software engineering cycles, designing test coverage matrices, managing git branches, or authoring, reviewing, and refactoring Python code to enforce clean architecture, zero silent exceptions, and low nesting."
-version: "2.1.0"
+version: "2.2.0"
 lifecycle: ACTIVE
 ttl: STATIC
-reviewed: 2026-11-22
+reviewed: 2026-12-13
 domain: system
 island: 8
 context_tier: WORK
 facade_binding: "sys_cli"
 modality: DECLARATIVE_KNOWLEDGE
 allowed-tools: ["Read", "Write", "Grep"]
-probe_cmd: "test -d and_os/lib/skills/dev-flow"
+probe_cmd: "and_os/.venv/bin/python3 -B and_os/bin/dev_flow.py --help"
 ---
 # 🚀 dev-flow — Disciplined Engineering & Development Pipeline
 
@@ -75,6 +75,7 @@ python3 and_os/bin/dev_flow.py step-begin --id step_1
 python3 and_os/bin/dev_flow.py step-verify
 ```
 - **GREEN means the FULL suite, not the step test:** after the step test passes, run `and_os/.venv/bin/python and_os/bin/run_tests.py`; a step is green only when the whole suite is green. Any unrelated failure goes into the report by name — a red test scrolled past unmentioned is a report falsified by omission.
+- **Code-Step Review Checkpoint (codework):** for a step whose `target_files[]` is code, `codework review <target_files>` (the code-work CLI — a registered Pulsar app) is part of step-verify: the verdict + findings go into the step evidence, the review appends to the registry, and the «Код-ревью» tab stays fresh. **REJECT (exit 2) blocks step-finish** (address the findings first); ACCEPT_WITH_FIXES proceeds, the findings are recorded. This is a CHECKPOINT, not a blocker — on unbound code the verdict caps at ACCEPT_WITH_FIXES (goal/regression UNVERIFIED); the value = surfacing findings early + the registry history + the fresh tab. If the code-work app is absent → honest skip (note it in the evidence — K7, never fabricate).
 - On success: `python3 and_os/bin/dev_flow.py step-finish`
 - If verification fails:
   - Attempts 1–2: diagnose exact stderr and fix the root cause.

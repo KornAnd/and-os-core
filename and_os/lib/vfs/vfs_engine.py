@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-vfs_engine.py — Core SQLite State Engine for AnD os v1.7.0 Virtual File System.
+vfs_engine.py — Core SQLite State Engine for AnD os v1.10.0 Virtual File System.
 Part of AnD os VFS Subsystem (and_os/lib/vfs/).
 
 Features:

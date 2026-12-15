@@ -17,7 +17,7 @@ import sys
 import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 VAULT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 
@@ -97,6 +97,81 @@ class ContextProjector:
             
         root_context = os.path.join(self.vault_root, "CONTEXT.md")
         return root_context if os.path.isfile(root_context) else None
+
+    def ensure_zone_context(self, abs_zone_dir: str) -> Tuple[bool, Optional[str]]:
+        """Create a minimal canonical CONTEXT.md for a knowledge-zone dir.
+
+        A knowledge zone is a direct child of an island (scope B, user GO
+        13.14): the new map carries an up-link to the nearest ancestor
+        CONTEXT (the island map, chaining up toward the vault root) and a
+        '## Files' section where the projector's auto-links accumulate.
+
+        Idempotent: an existing CONTEXT.md is never touched — returns
+        (False, path). Fail-closed: when no ancestor CONTEXT.md exists the
+        new map would be unlinkable (Rule #76 link gate), so nothing is
+        created and the refusal is loud on stderr.
+        """
+        abs_dir = os.path.abspath(abs_zone_dir)
+        if not os.path.isdir(abs_dir):
+            return False, None
+        vault_abs = os.path.abspath(self.vault_root)
+        if not abs_dir.startswith(vault_abs + os.sep):
+            sys.stderr.write(
+                "[context_projector] Refusing zone creation outside the "
+                f"vault root: {abs_dir}\n")
+            return False, None
+
+        ctx_path = os.path.join(abs_dir, "CONTEXT.md")
+        if os.path.isfile(ctx_path):
+            return False, ctx_path  # already a zone; never touch it
+
+        parent_ctx = self.find_owner_context(abs_dir)
+        if parent_ctx is None:
+            sys.stderr.write(
+                "[context_projector] Zone %s has no ancestor CONTEXT.md; "
+                "refusing to create an unlinkable map (Rule #76)\n" % abs_dir)
+            return False, None
+
+        parent_rel = os.path.relpath(parent_ctx, vault_abs)
+        if parent_rel.lower().endswith(".md"):
+            parent_rel = parent_rel[:-3]
+        parent_label = os.path.basename(os.path.dirname(parent_ctx))
+        zone_name = os.path.basename(abs_dir)
+        today = datetime.now().date().isoformat()
+
+        content = (
+            "---\n"
+            f"created: {today}\n"
+            f"updated: {today}\n"
+            "type: context\n"
+            "tags:\n"
+            "  - context\n"
+            "status: approved\n"
+            "---\n"
+            "\n"
+            f"# {zone_name}/ \u2014 Context Map\n"
+            "\n"
+            "Auto-created by vfs_sentinel (zone projector, user GO 13.14).\n"
+            "Files created inside this knowledge zone are linked here\n"
+            "automatically; navigation chains up through the up-link below.\n"
+            "\n"
+            f"- [[{parent_rel}|\u2190 Up to {parent_label}/]]\n"
+            "\n"
+            "## Files\n"
+            "\n"
+            "*No entries yet \u2014 files created in this zone appear here "
+            "automatically.*\n"
+        )
+
+        try:
+            # O_EXCL: atomic create; a racing writer (the single daemon is
+            # the only zone writer, but be strict) wins and we defer to it.
+            fd = os.open(ctx_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            return False, ctx_path
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return True, ctx_path
 
     @contextmanager
     def _owner_lock(self, context_path: str):
@@ -370,6 +445,169 @@ class ContextProjector:
                     if found > 1:
                         return False
         return found == 1
+
+    def _append_lines_to_map(self, context_path: str, lines: List[str]) -> None:
+        """Insert auto-link lines after the map's Files-section header.
+
+        Used by backfill_zones to deposit the moved lines. Deduplicates
+        against the map's existing auto entries (C13 F8) and drops the
+        creation placeholder once real entries exist; the projection
+        timestamp is refreshed via _write_context_lines.
+        """
+        targets = []
+        for ln in lines:
+            m = _AUTO_LINK_RE.match(ln)
+            if m:
+                targets.append(m.group(2))
+        if not targets:
+            return
+        with self._owner_lock(context_path):
+            with open(context_path, "r", encoding="utf-8") as f:
+                cur = f.read().splitlines()
+            existing = set()
+            for ln in cur:
+                m = _AUTO_LINK_RE.match(ln)
+                if m:
+                    existing.add(m.group(2))
+            new = [ln for ln, t in zip(lines, targets) if t not in existing]
+            if not new:
+                return
+            insert_idx = -1
+            for i, ln in enumerate(cur):
+                if re.search(r"^##\s*(?:Файлы|Карта|Структура|Содержимое|Документы|Files)",
+                             ln, re.IGNORECASE):
+                    insert_idx = i + 1
+                    break
+            cur = [ln for ln in cur if not ln.startswith("*No entries yet")]
+            if insert_idx != -1:
+                # The placeholder removal may shift the header index down.
+                insert_idx = -1
+                for i, ln in enumerate(cur):
+                    if re.search(r"^##\s*(?:Файлы|Карта|Структура|Содержимое|Документы|Files)",
+                                 ln, re.IGNORECASE):
+                        insert_idx = i + 1
+                        break
+            if insert_idx != -1:
+                cur[insert_idx:insert_idx] = new
+            else:
+                cur.extend(["", "## Файлы", ""] + new)
+            self._write_context_lines(context_path, cur)
+
+    def backfill_zones(self, zone_dirs: List[str],
+                       dry_run: bool = False) -> Dict[str, Any]:
+        """Create maps for EXISTING zones and re-own their auto-links.
+
+        Scope (user GO 13.14): applies the zone feature to the zones that
+        existed before it (the baseline dirs). For each zone dir without
+        a CONTEXT.md:
+
+        1. create the minimal map (ensure_zone_context: up-link + Files);
+        2. MOVE the auto-marked link lines pointing inside the zone from
+           the old owner map (the island CONTEXT) into the new map.
+
+        Why move and not just create: a file's owner is its nearest
+        CONTEXT.md. Leaving the auto-lines in the island map while the
+        zone owns the file would break sync_file_removal — on deletion it
+        resolves the NEW owner (the zone map), finds no line there, and
+        the stale line in the island map stays forever (W49 class).
+        Moving keeps the materialized view coherent: auto-lines live
+        exactly where the owner map is.
+
+        Invariants: human lines are never touched (R3 F5g); dead auto-
+        lines pointing into the zone are removed (self-heal philosophy);
+        short-form auto-lines move only when their basename is unique
+        under the zone (ambiguous = left + counted); files that were never
+        auto-linked stay unlisted (adoption is context_backfill's job);
+        idempotent (zones with an existing map are skipped). dry_run
+        reports the plan without writing (Rule #53: mass ops dry-run).
+        """
+        report: Dict[str, Any] = {
+            "zones_created": 0, "zones_skipped": 0, "zone_files_total": 0,
+            "lines_moved": 0, "dead_removed": 0, "short_ambiguous_left": 0,
+            "dry_run": bool(dry_run),
+        }
+        vault_abs = os.path.abspath(self.vault_root)
+        for zone_dir in zone_dirs:
+            zone_abs = os.path.abspath(zone_dir)
+            if not os.path.isdir(zone_abs):
+                continue
+            ctx_path = os.path.join(zone_abs, "CONTEXT.md")
+            if os.path.isfile(ctx_path):
+                report["zones_skipped"] += 1  # idempotent
+                continue
+            old_map = self.find_owner_context(zone_abs)
+            if old_map is None:
+                report["zones_skipped"] += 1  # ensure would refuse (Rule #76)
+                continue
+            report["zones_created"] += 1
+
+            # Files under the zone (canonical + short-form match set).
+            stems: Dict[str, int] = {}
+            zone_file_count = 0
+            for root, dirs, files in os.walk(zone_abs):
+                dirs[:] = [d for d in dirs
+                           if d not in _INDEX_IGNORE_DIRS
+                           and not d.startswith(".")]
+                for fn in files:
+                    if fn.endswith(".md") or fn.endswith(".base"):
+                        zone_file_count += 1
+                        stem = unicodedata.normalize(
+                            "NFC", os.path.splitext(fn)[0])
+                        stems[stem] = stems.get(stem, 0) + 1
+            report["zone_files_total"] += zone_file_count
+
+            # Classify the old map's auto-lines for this zone.
+            zone_rel = os.path.relpath(zone_abs, vault_abs).replace("\\", "/")
+            try:
+                with open(old_map, "r", encoding="utf-8") as f:
+                    old_lines = f.read().splitlines()
+            except OSError as err:
+                sys.stderr.write(
+                    f"[context_projector] backfill: cannot read {old_map}: "
+                    f"{err}; zone {zone_rel} map created, lines left\n")
+                continue
+            keep = list(old_lines)
+            moved: List[str] = []
+            dead = 0
+            ambiguous = 0
+            for i in range(len(old_lines) - 1, -1, -1):
+                m = _AUTO_LINK_RE.match(old_lines[i])
+                if not m:
+                    continue
+                target = m.group(2).strip()
+                t_stem = target[:-3] if target.endswith(".md") else target
+                if t_stem.startswith(zone_rel + "/"):
+                    if os.path.isfile(os.path.join(vault_abs, t_stem)) \
+                            or os.path.isfile(
+                                os.path.join(vault_abs, t_stem + ".md")):
+                        moved.append(old_lines[i])
+                    else:
+                        dead += 1  # dead auto-line: self-heal removes it
+                    del keep[i]
+                elif "/" not in t_stem:
+                    n_stem = unicodedata.normalize("NFC", t_stem)
+                    if stems.get(n_stem) == 1:
+                        moved.append(old_lines[i])
+                        del keep[i]
+                    else:
+                        ambiguous += 1  # unique-short-name not provable here
+            report["lines_moved"] += len(moved)
+            report["dead_removed"] += dead
+            report["short_ambiguous_left"] += ambiguous
+
+            if dry_run:
+                continue
+            created, _new_map = self.ensure_zone_context(zone_abs)
+            if not created:
+                report["zones_created"] -= 1
+                report["zones_skipped"] += 1
+                continue
+            if moved or dead:
+                with self._owner_lock(old_map):
+                    self._write_context_lines(old_map, keep)
+            if moved:
+                self._append_lines_to_map(ctx_path, moved)
+        return report
 
     def _write_context_lines(self, context_path: str, lines: List[str]) -> None:
         """Persist context lines and refresh the projection timestamp."""

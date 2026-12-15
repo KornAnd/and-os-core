@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-continuous_learner.py — Intelligent experience compiler of sessions for AnD os v1.7.0.
+continuous_learner.py — Intelligent experience compiler of sessions for AnD os v1.10.0.
 Island 8 (Kernel & Compiler) <-> Island 1 & 6 (Knowledge Realm).
 
 Analyzes transcripts/logs of completed sessions or atomic user decisions:
@@ -28,6 +28,24 @@ LEARNED_LOG_DIR = os.path.join(VAULT_ROOT, "and_os", "var", "learned")
 os.makedirs(KNOWLEDGE_ENGINEERS_DIR, exist_ok=True)
 os.makedirs(LEARNED_LOG_DIR, exist_ok=True)
 
+
+def _dream_lock_helpers():
+    """M4-C2 (W-ISLAND-SEPARATION-AUDIT-1210): reuse memory_dream's atomic
+    dream.lock (O_EXCL + stale-handling) to serialize the TWO writers of
+    quick_knowledge_db.json (Rule #15 Reuse>Compose — do not duplicate the
+    lock logic). Returns (_acquire, _release) or (None, None) when memory_dream
+    is unavailable, in which case the caller falls back to the legacy unlocked
+    write (better than crashing; the race window is only learn-at-04:00-during-dream)."""
+    try:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        if _here not in sys.path:
+            sys.path.insert(0, _here)
+        import memory_dream
+        return memory_dream._lock_acquire, memory_dream._lock_release
+    except Exception:
+        return None, None
+
+
 def slugify(text: str) -> str:
     """Generates a safe file name from the title."""
     text = text.lower().strip()
@@ -50,7 +68,30 @@ def record_learned_pattern(
 
     vault_root (R1 canary, 22.11): optional alternate vault root so the
     store path can be pointed at an isolated environment (default: live).
+
+    Essence validation (R6, W-PATH-AUDIT-1211 11.12 — audit S7): the
+    learn pipeline rejects boilerplate/empty essence LOUDLY instead of
+    indexing another empty recall slot. A note whose problem/solution is
+    shorter than 15 chars, or whose solution restates the topic/problem
+    or is a bare affirmation, is never written (error dict + stderr; the
+    caller must resubmit with real content).
     """
+    _MIN_LEN = 15
+    _BARE = {"ok", "okay", "done", "fix", "fixed", "yes", "no"}
+    prob = (problem or "").strip()
+    sol = (solution or "").strip()
+    if len(prob) < _MIN_LEN or len(sol) < _MIN_LEN:
+        err = (f"learn REJECTED: problem/solution too short "
+               f"(<{_MIN_LEN} chars) — boilerplate essence would burn a "
+               f"recall slot (audit S7, W-PATH-AUDIT-1211)")
+        sys.stderr.write(f"[continuous_learner] {err}\n")
+        return {"status": "rejected", "reason": err}
+    if sol.lower() in _BARE or sol.lower() == (topic or "").strip().lower() \
+            or sol.lower() == prob.lower():
+        err = ("learn REJECTED: solution is a bare affirmation or restates "
+               "the topic/problem — no transferable essence (audit S7)")
+        sys.stderr.write(f"[continuous_learner] {err}\n")
+        return {"status": "rejected", "reason": err}
     root = vault_root or VAULT_ROOT
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     date_tag = datetime.now().strftime("%Y-%m-%d")
@@ -77,7 +118,6 @@ source: {source}
 # 🧠 База Опыта: {topic}
 
 > **Дата**: {date_tag} | **Домен**: `{domain}` | **Статус**: 🟢 VERIFIED
-> **Контекст**: Решение извлечено автоматическим компилятором опыта AnD os v1.7.0.
 
 ---
 
@@ -105,7 +145,23 @@ source: {source}
     # Updating quick_knowledge_db.json
     quick_db_path = os.path.join(root, "Clippings", "quick_knowledge_db.json")
     db_updated = False
-    if os.path.exists(quick_db_path):
+    # M4-C2 (W-ISLAND-SEPARATION-AUDIT-1210): serialize with memory_dream on the
+    # shared dream.lock — BOTH writers read-modify-write this index, so a learn at
+    # 04:00 during a dream run is a lost-update/clobber race. Reuse the atomic
+    # O_EXCL lock (Rule #15). Lock held by a live dream -> SKIP the immediate
+    # index write: the note is the SSoT (Rule #55) and memory_dream auto-indexes
+    # it on its next run; the index is a lossless projection, never clobbered.
+    _var_dir = os.path.join(root, "and_os", "var")
+    _acq, _rel = _dream_lock_helpers()
+    _held = True
+    if _acq is not None:
+        try:
+            _held, _ = _acq(_var_dir)
+        except Exception:
+            _held = False
+        if not _held:
+            sys.stderr.write("[continuous_learner] dream.lock held — deferring the quick-index write to memory_dream (note is SSoT, Rule #55)\n")
+    if os.path.exists(quick_db_path) and _held:
         try:
             with open(quick_db_path, "r", encoding="utf-8") as qf:
                 quick_db = json.load(qf)
@@ -137,11 +193,22 @@ source: {source}
                 quick_db["articles"] = articles
                 quick_db["total_count"] = len(articles)
 
-            with open(quick_db_path, "w", encoding="utf-8") as qf:
-                json.dump(quick_db, qf, indent=2, ensure_ascii=False)
+            # M-M5 (audit 13.14): the atomic quick_db writer (the plain
+            # open("w") here could truncate the db on a crash mid-write).
+            _here = os.path.dirname(os.path.abspath(__file__))
+            if _here not in sys.path:
+                sys.path.insert(0, _here)
+            from quick_db_io import write_quick_db
+            write_quick_db(quick_db_path, quick_db)
             db_updated = True
         except Exception as e:
             sys.stderr.write(f"[continuous_learner] Warning updating quick DB: {e}\n")
+        finally:
+            if _acq is not None and _rel is not None:
+                try:
+                    _rel(_var_dir)
+                except Exception as e:
+                    sys.stderr.write(f"[continuous_learner] Warning: dream.lock release failed (a stale lock may block the next memory_dream run): {e}\n")
 
 
     return {

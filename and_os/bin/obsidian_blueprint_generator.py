@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 obsidian_blueprint_generator.py — Generator of the reference architecture and plugins passport of Obsidian.
-AnD os v1.7.0 — Production Environment Blueprint
+AnD os v1.10.0 — Production Environment Blueprint
 
 Creates or updates the single file `OBSIDIAN_STRUCTURE_BLUEPRINT.md` in the root / in and_os/etc/,
 containing the 100% specification:
@@ -153,7 +153,7 @@ def generate_blueprint() -> dict:
     md.append("")
     md.append("# 🏛️ OBSIDIAN_STRUCTURE_BLUEPRINT — The Reference Passport of the Architecture and the Plugins")
     md.append("")
-    md.append("> 💡 **TL;DR:** The single reference passport of the full structure of the Obsidian Vault of System Architect (AnD os v1.7.0). "
+    md.append("> 💡 **TL;DR:** The single reference passport of the full structure of the Obsidian Vault of System Architect (AnD os v1.10.0). "
               "Contains the 100% specification of the catalogs, the base settings, the core and the 35 community plugins with their role and the configuration. "
               "Allows any LLM on any new computer to recreate the exact copy of the working environment instantly.")
     md.append(f"> 📅 **Generation / update date:** `{now_str}`  ")

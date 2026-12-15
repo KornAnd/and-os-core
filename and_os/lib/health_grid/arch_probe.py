@@ -170,6 +170,24 @@ def _dotted_prefix(rel_path_no_ext: str) -> str:
     return rel_path_no_ext.replace(os.sep, ".")
 
 
+def _module_key(rel_path_no_ext: str) -> str:
+    """Dotted module key; a package's `__init__` IS the package.
+
+    `lib/health_grid/__init__` is keyed `lib.health_grid`, not
+    `lib.health_grid.__init__`: import resolution targets the package
+    key, and the mismatch is exactly what hid the `__init__`-level cycle
+    (F5 07.12: health_grid/__init__ <-> clean_code_probe stayed invisible
+    while the node key carried the `.__init__` suffix). Level arithmetic
+    for relative imports keeps the raw prefix (_parent_pkg).
+    """
+    key = rel_path_no_ext.replace(os.sep, ".")
+    if key == "__init__":
+        return ""
+    if key.endswith(".__init__"):
+        key = key[: -len(".__init__")]
+    return key
+
+
 def _parent_pkg(rel_path: str, level: int) -> str:
     """The dotted package `level` levels above the importing module.
 
@@ -231,12 +249,14 @@ def build_import_graph(root: str) -> Dict[str, Set[str]]:
     missing) are dropped: the graph is only what this codebase knows.
     """
     files = set(_py_files(root))
-    modules = {f[:-3].replace(os.sep, ".") for f in files}
+    modules = {_module_key(f[:-3]) for f in files if _module_key(f[:-3])}
     graph: Dict[str, Set[str]] = {m: set() for m in modules}
 
     for rel in sorted(files):
-        mod = rel[:-3].replace(os.sep, ".")
+        mod = _module_key(rel[:-3])
         mod_dot = rel[:-3]
+        if not mod:
+            continue
         try:
             with open(os.path.join(root, rel), "r", encoding="utf-8") as fh:
                 tree = ast.parse(fh.read(), filename=rel)
@@ -306,8 +326,8 @@ def find_shallow_modules(root: str) -> List[Tuple[str, int, int]]:
     """
     flagged: List[Tuple[str, int, int]] = []
     for rel in _py_files(root):
-        mod = rel[:-3].replace(os.sep, ".")
-        if mod in SHALLOW_EXEMPT_MODULES:
+        mod = _module_key(rel[:-3])
+        if not mod or mod in SHALLOW_EXEMPT_MODULES:
             continue
         try:
             with open(os.path.join(root, rel), "r", encoding="utf-8") as fh:

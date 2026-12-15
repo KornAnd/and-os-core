@@ -39,10 +39,22 @@ import json
 
 VAULT_ROOT = os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+# M-M7 (audit 13.14): the collision-safe relocation primitive
+# (lib/var_compaction.py) — a bare shutil.move silently REPLACED an
+# existing archive occupant (the fixed-name weekly archive overwrote
+# the archived copy; the 24.11 collision audit built the primitive for
+# exactly this and it sat unused).
+if os.path.join(VAULT_ROOT, "and_os", "lib") not in sys.path:
+    sys.path.insert(0, os.path.join(VAULT_ROOT, "and_os", "lib"))
+from var_compaction import relocate_to_trash  # noqa: E402
+
 DEFAULT_ZONE = os.path.join(VAULT_ROOT, "and_os", "var", "audits")
 DEFAULT_ARCHIVE = os.path.join(
     os.path.expanduser("~"), ".and_os", "archive", "audits")
-DEFAULT_KEEP_N = 25
+DEFAULT_KEEP_N = 15  # E-F12 (audit 13.14): aligned with the registered
+# cron policy (services.json passes --keep 15; the manual-invocation
+# default must not diverge from it — the pre-fix 25 was a latent policy
+# drift for manual runs).
 
 # 26.11 core audit (s4): the 24.11 compaction relocated 15 reports WITHOUT
 # a wikilink cascade and left 16 dead links behind (Vault.md x15 +
@@ -94,6 +106,14 @@ def _cascade_wikilinks(vault_root: str, moved_rels, archive_dir: str = "",
         resolvable.update(filenames)
 
     specs = []  # (matching link targets, plain-text replacement)
+    # M-M8 (audit 13.14): the replacement text INTERPOLATES the actual
+    # archive_dir (in ~-form for display) — the pre-fix copy hardcoded
+    # the AUDITS path for BOTH zones, so every reports_compact cascade
+    # pointed the vault's links at the WRONG archive directory.
+    _home = os.path.expanduser("~")
+    _dir_disp = ("~" + archive_dir[len(_home):]
+                 if archive_dir and archive_dir.startswith(_home)
+                 else (archive_dir or "(unknown)"))
     for moved_rel in moved_rels:
         name = os.path.basename(moved_rel)
         stem = name[:-3] if name.endswith(".md") else name
@@ -102,7 +122,7 @@ def _cascade_wikilinks(vault_root: str, moved_rels, archive_dir: str = "",
         if stem not in resolvable and f"{stem}.md" not in resolvable:
             targets.add(stem)
         specs.append(
-            (targets, f"{name} (compacted to ~/.and_os/archive/audits/, Rule #76)"))
+            (targets, f"{name} (compacted to {_dir_disp}/, Rule #76)"))
 
     def _rewrite(match):
         target = match.group(1).strip()
@@ -175,14 +195,48 @@ def compact(zone: str, archive_dir: str, keep_n: int, dry_run: bool,
     keep, relocate = select_for_relocation(zone, keep_n, excludes=excludes)
     moved = []
     if not dry_run:
-        os.makedirs(archive_dir, exist_ok=True)
-        for path in relocate:
-            dest = os.path.join(archive_dir, os.path.basename(path))
-            shutil.move(path, dest)  # cross-device safe (copy + remove)
-            moved.append(os.path.relpath(path, vault_root))
-        # 26.11 core audit (s4): the relocation cascade — a moved report
-        # must not leave dead wikilinks behind (the 24.11 compaction did).
-        cascaded = _cascade_wikilinks(vault_root, moved, archive_dir)
+        # E-F11 (audit 13.14): a single-instance flock around the batch
+        # — concurrent runs used to double-select the same files (the
+        # second run's move crashed mid-batch) and litter *.md.tmp.
+        # Non-blocking: the contended run reports and returns (the next
+        # cron occurrence simply compacts).
+        import fcntl as _fcntl
+        lock_dir = os.path.join(os.path.expanduser("~"), ".and_os",
+                                "var", "lock")
+        os.makedirs(lock_dir, exist_ok=True)
+        lock_fh = open(os.path.join(lock_dir, "audit_compact.lock"),
+                       "a+")
+        try:
+            _fcntl.flock(lock_fh.fileno(), _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+        except OSError:
+            print("⚠️ audit_compact: another compaction holds the lock — "
+                  "this run is a no-op (the next occurrence compacts)",
+                  file=sys.stderr)
+            return {
+                "zone": zone, "keep_n": keep_n, "kept": len(keep),
+                "relocated": 0, "relocated_files": [], "dry_run": False,
+                "archive_dir": archive_dir, "cascaded_files": 0,
+                "skipped_locked": True,
+            }
+        try:
+            os.makedirs(archive_dir, exist_ok=True)
+            for path in relocate:
+                # M-M7: collision-safe (numeric suffix on an existing
+                # occupant — never a silent replace).
+                # E-F11: a per-file failure no longer kills the batch
+                # (loud, continue).
+                try:
+                    relocate_to_trash(path, archive_dir)
+                    moved.append(os.path.relpath(path, vault_root))
+                except OSError as err:
+                    print(f"⚠️ audit_compact: relocation failed for "
+                          f"{path}: {err}", file=sys.stderr)
+            # 26.11 core audit (s4): the relocation cascade — a moved report
+            # must not leave dead wikilinks behind (the 24.11 compaction did).
+            cascaded = _cascade_wikilinks(vault_root, moved, archive_dir)
+        finally:
+            _fcntl.flock(lock_fh.fileno(), _fcntl.LOCK_UN)
+            lock_fh.close()
     else:
         # 26.11 core finish (f2): the dry run PREDICTS the cascade
         # (the previous hardcoded 0 lied — an operator could not see

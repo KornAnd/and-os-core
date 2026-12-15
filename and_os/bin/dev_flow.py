@@ -216,6 +216,33 @@ def cmd_plan(args):
     }))
 
 
+def _preflight_recall(query, limit=3):
+    """The Pre-flight Recall hook (10.12 W-AUDIT-REMEDIATION r4, the m4~0
+    fix — the operator GO 10.12, per the supervisor recommendation): the rule's
+    "before solving a
+    complex task, invoke memory (sys_cli find)" made DETERMINISTIC — the
+    7d knowledge-reuse window was 0% because recall relied on agent memory.
+    Fires automatically at step-begin, surfaces the learned traps for the
+    step's topic, stores them in the session. FAIL-OPEN by design: any
+    error/timeout -> {} (recall is a bonus, never a gate — a knowledge-DB
+    hiccup must not block step execution)."""
+    q = (query or "").strip()
+    if not q:
+        return {}
+    try:
+        import subprocess
+        sys_cli = os.path.join(SCRIPT_DIR, "sys_cli.py")
+        out = subprocess.run(
+            [sys.executable, "-B", sys_cli, "find", q,
+             "--limit", str(limit)],
+            capture_output=True, text=True, timeout=10, cwd=_vroot)
+        if out.returncode != 0 or not out.stdout.strip():
+            return {}
+        return {"query": q, "results": out.stdout.strip()[:2000]}
+    except Exception:  # noqa: BLE001 — the fail-open contract above
+        return {}
+
+
 def cmd_step_begin(args):
     path = resolve_session_path(args)
     session = load_session(path)
@@ -232,9 +259,30 @@ def cmd_step_begin(args):
     # id "dev_flow_snapshots") — stale entries are relocated to .trash/.
     IsolationGuard.evict_stale_snapshots(SNAPSHOT_DIR, os.path.join(os.getcwd(), ".trash"))
     
+    # The Pre-flight Recall hook (r4): automatic knowledge recall for the
+    # step's topic — deterministic, fail-open (see _preflight_recall).
+    recall = _preflight_recall(target_step.get("title") or session.get("task", ""))
+    
+    # A1 (10.12 W-SYSTEM-HARDENING): log the recall as skill="memory", making
+    # knowledge reuse TRACKABLE in telemetry + giving the memory skill usage
+    # visibility (it was the never-logged skill — recall IS its function). An
+    # invoke-type line: it does NOT interact with m4 (which counts task-type
+    # result=="reused", an uninstrumented signal — documented in the hardening
+    # report). Best-effort, non-silent; never loses the recall result.
+    if recall:
+        try:
+            if SCRIPT_DIR not in sys.path:
+                sys.path.insert(0, SCRIPT_DIR)
+            from cli_subsystems.base import auto_log_telemetry
+            auto_log_telemetry("Pre-flight recall", skill="memory")
+        except Exception as log_err:  # noqa: BLE001 — best-effort, non-silent
+            sys.stderr.write("dev_flow: recall logging skipped (%s)\n"
+                             % type(log_err).__name__)
+    
     session["current_step_id"] = sid
     session["snapshot_map"] = backup_map
     session["circuit_breaker"]["current_step_retries"] = target_step.get("attempts", 0)
+    session["recalled_traps"] = recall
     target_step["status"] = "IN_PROGRESS"
     session["state"] = "STEP_IN_PROGRESS"
     
@@ -243,7 +291,8 @@ def cmd_step_begin(args):
         "status": "OK",
         "state": "STEP_IN_PROGRESS",
         "current_step": sid,
-        "backed_up_files": list(backup_map.keys())
+        "backed_up_files": list(backup_map.keys()),
+        "recalled_traps": recall
     }))
 
 

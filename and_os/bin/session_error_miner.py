@@ -96,6 +96,13 @@ AUDIT_GROUPS = (
     ("G7_EXTERNAL", r"telemetry_sync|ftrack|weeek|safari|yandex|apple health|ios|quick action"),
     ("G5_AGENT_QUALITY", r"re-read|reread|context|loop|2-attempt|token|session|checkpoint"),
     ("G8_DATA_CHANNEL", r"var_retention|inbox|cache|journal|telemetry|retention"),
+    # G10 (10.12 W-SYSTEM-HARDENING D1): the dominant G0 true-error bucket —
+    # Python runtime exceptions/tracebacks from tool output (the 218
+    # Traceback + TypeError/ModuleNotFound/... incidents). Placed LAST so the
+    # specific groups (G1 test-failure tracebacks, G2 FS FileNotFound, ...)
+    # win first; G10 catches the residual pure code-runtime errors that were
+    # G0_UNCLASSIFIED (the 23% blind spot).
+    ("G10_CODE_RUNTIME", r"Traceback|AttributeError|TypeError|ModuleNotFoundError|ImportError|KeyError|ValueError|IndexError|NameError|FileNotFoundError|ZeroDivisionError|RecursionError|SyntaxError|IndentationError|RuntimeError|StopIteration"),
 )
 
 
@@ -274,6 +281,15 @@ def classify(incident):
             continue
         if re.search(rx, blob, re.IGNORECASE):
             groups.append(gid)
+    # D1 residual (10.12 W-SYSTEM-HARDENING): an agent_incident-primary
+    # incident that matched NO error group is the agent's OWN declared
+    # text (AGENT_INCIDENT_PATTERNS over-flags narration: "audit complete",
+    # "phase3 warnings", plans) — a distinct category from a tool/gate/FS
+    # error. Reclassify it out of G0 so G0 = true unclassified TOOL errors.
+    # agent_incidents WITH an error-group match (e.g. text citing TypeError
+    # -> G10) keep that group (groups non-empty here, fallback does not fire).
+    if not groups and incident.get("primary", {}).get("kind") == "agent_incident":
+        groups = ["G_AGENT_REPORT"]
     incident["groups"] = groups or ["G0_UNCLASSIFIED"]
     incident["primary_group"] = incident["groups"][0]
     return incident

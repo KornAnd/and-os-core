@@ -503,7 +503,14 @@ def scan_ansi_bytes(path: str, findings: list) -> None:
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
-    except OSError:
+    except OSError as err:
+        # B-F3 (13.12 system audit): an unreadable file used to be skipped
+        # silently — scan coverage degraded invisibly (the auditor could not
+        # tell a clean scan from a partially-scanned one). The skip is now
+        # loud: a coverage gap is visible in every run log.
+        sys.stderr.write(
+            f"[security_scan] WARNING: unreadable file SKIPPED (ANSI-scan "
+            f"coverage gap): {path}: {err}\n")
         return
     candidates = []
     named = []

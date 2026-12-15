@@ -161,7 +161,13 @@ def sync_knowledge_clippings_db() -> None:
 
 def sync_graph_registry_db() -> None:
     """Syncs and_os/etc/SYSTEM_GRAPH_REGISTRY.json into SQLite task_vault.db."""
-    reg_file = VAULT_ROOT / "Nero" / "ai" / "reference" / "SYSTEM_GRAPH_REGISTRY.json"
+    # E-M1 (13.12 system audit): the pre-fix path pointed at
+    # Nero/ai/reference/SYSTEM_GRAPH_REGISTRY.json — a file that does not
+    # exist (the SSoT lives in and_os/etc/, written by dependency_engine)
+    # -> the exists() guard returned silently and the system_manifest_graph
+    # table was NEVER created: the 4th routing contour (System Manifest
+    # Graph) was dead with no error by design. Path corrected to the SSoT.
+    reg_file = VAULT_ROOT / "and_os" / "etc" / "SYSTEM_GRAPH_REGISTRY.json"
     if not reg_file.exists():
         return
     try:

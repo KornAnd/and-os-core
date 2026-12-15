@@ -56,6 +56,13 @@ SECRET_PATTERNS = [
     re.compile(r"password\s*=\s*['\"][^'\"]{8,}['\"]", re.IGNORECASE)
 ]
 
+# Self-canary marker (SSoT: and_os/lib/skills/system-audit/scripts/
+# security_scan.py CANARY_MARKER_RE; F3 07.12 parity). A secret-looking
+# literal marked this way (matched line or +/-1) is a test fixture: the
+# deep scan still detects and tags it, but this gate must not fail on it
+# (D1 17.11 - a token trips every gate IDENTICALLY, fixtures included).
+CANARY_MARKER_RE = re.compile(r"(?i)self-test canary|canary-fixture")
+
 # Canonical Vault Root Directories (Rule #4, #7, #27)
 # Creating any directory in Vault root outside this set is strictly forbidden.
 # F5: .git is whitelisted because the published open-source package is a git
@@ -196,11 +203,19 @@ class QuickVerifier:
             "phase5_security": {"passed": True, "errors": []},
             "phase6_diff": {"passed": True, "files_changed": 0, "lines_added": 0, "lines_removed": 0},
             "phase7_memory": {"passed": True, "errors": [], "items_count": 0},
+            # M-M2 (audit 13.14): phase8 was ABSENT from both the init
+            # and the verdict AND-chain — the "fail-closed" release-
+            # ledger gate exited 0 on red (a dead gate). Initialized
+            # here so an exception inside the phase body yields a RED
+            # verdict instead of a KeyError crash.
+            "phase8_rules": {"passed": True, "errors": []},
             "phase9_port_map": {"passed": True, "errors": [], "ports_checked": 0},
             "phase10_pycache": {"passed": True, "errors": [], "pycache_dirs": 0,
                                 "quarantined": 0, "quarantined_paths": []},
             "phase11_doc_index": {"passed": True, "errors": [],
-                                  "skipped": False}
+                                  "skipped": False},
+            "phase12_code_index": {"passed": True, "errors": []},
+            "phase13_metadata": {"passed": True, "errors": []}
         }
 
     def _walk_code_files(self, dir_path: str, extensions: tuple) -> List[str]:
@@ -407,11 +422,24 @@ class QuickVerifier:
         are never invoked as tests. The hermetic venv interpreter is used
         so the suite runs on the Golden Stack regardless of how verify
         itself was launched.
-        """
+
+        M-M3 (audit 13.14): the per-file `[interpreter, tf]` script run
+        was VACUOUS for the majority of the suite — pytest-style test
+        files (no __main__ guard) executed NOTHING and exited 0, counted
+        as passed (measured: >=159 of 296 files ran zero tests; the
+        daily safety-net silently no-oped). The phase now composes the
+        canonical runner (run_tests.py): ONE pytest process over the
+        targeted files, with the suite's own zone isolation (the two
+        I-1 zones must never share a pytest process — P11 collision
+        class) and collection semantics. Per-file granularity is the
+        accepted trade: a red batch names the failing file in its output
+        tail (kept below, the 29.11 diagnosability contract)."""
         test_files = [
             f for f in files
             if os.path.basename(f).startswith("test_") and f.endswith(".py")
         ]
+        if not test_files:
+            return
         test_env = os.environ.copy()
         # 29.11 (supervisor deep check, the operator GO): hermetic root for unit
         # tests. The supervisor is launched by launchd
@@ -429,27 +457,34 @@ class QuickVerifier:
         test_env["PYTHONDONTWRITEBYTECODE"] = "1"
         venv_python = os.path.join(self.root_dir, "and_os", ".venv", "bin", "python")
         interpreter = venv_python if os.path.exists(venv_python) else sys.executable
-        for tf in test_files:
-            try:
-                cmd = [interpreter, tf]
-                p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60, env=test_env, cwd=self.root_dir)
-                self.results["phase4_tests"]["tests_run"] += 1
-                if p.returncode != 0:
-                    self.results["phase4_tests"]["passed"] = False
-                    rel = os.path.relpath(tf, self.root_dir)
-                    # 29.11 (supervisor check, the operator GO): capture the child
-                    # output tail so a flaky failure is diagnosable from the
-                    # daemon log (previously only the exit code was kept and
-                    # the test_root_and_state_provenance flakes were invisible).
-                    detail = " ".join(
-                        l.strip() for l in (p.stdout or p.stderr or "").splitlines()
-                        if l.strip())
-                    self.results["phase4_tests"]["errors"].append(
-                        f"{rel}: Test run failed with code {p.returncode}"
-                        + (f" — {detail[-400:]}" if detail else ""))
-            except (OSError, subprocess.SubprocessError) as e:
+        runner = os.path.join(self.root_dir, "and_os", "bin", "run_tests.py")
+        try:
+            # The timeout scales with the batch (pytest startup + the
+            # files' own runtime); the floor covers a cold single-file run.
+            cmd = [interpreter, runner, *test_files]
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True,
+                               timeout=120 + 60 * len(test_files),
+                               env=test_env, cwd=self.root_dir)
+            self.results["phase4_tests"]["tests_run"] += len(test_files)
+            if p.returncode != 0:
                 self.results["phase4_tests"]["passed"] = False
-                self.results["phase4_tests"]["errors"].append(f"{tf}: Execution error: {e}")
+                rel = ", ".join(os.path.relpath(tf, self.root_dir)
+                                for tf in test_files)
+                # 29.11 (supervisor check, the operator GO): capture the child
+                # output tail so a flaky failure is diagnosable from the
+                # daemon log (previously only the exit code was kept and
+                # the test_root_and_state_provenance flakes were invisible).
+                detail = " ".join(
+                    l.strip() for l in (p.stdout or p.stderr or "").splitlines()
+                    if l.strip())
+                self.results["phase4_tests"]["errors"].append(
+                    f"{rel}: test batch failed with code {p.returncode}"
+                    + (f" — {detail[-400:]}" if detail else ""))
+        except (OSError, subprocess.SubprocessError) as e:
+            self.results["phase4_tests"]["passed"] = False
+            self.results["phase4_tests"]["errors"].append(
+                f"{len(test_files)} test file(s): execution error: {e}")
 
     def run_phase5_security(self, files: List[str]) -> None:
         """Phase 5: Secret & Security Scan (Credentials + Command Injection + Eval/Exec)."""
@@ -466,11 +501,18 @@ class QuickVerifier:
                 # 1. Regex secrets check
                 for idx, line in enumerate(lines, 1):
                     for pattern in SECRET_PATTERNS:
-                        if pattern.search(line):
-                            self.results["phase5_security"]["passed"] = False
-                            self.results["phase5_security"]["errors"].append(
-                                f"{rel}:{idx}: Potential exposed secret or token detected"
-                            )
+                        if not pattern.search(line):
+                            continue
+                        # Canary marker parity with security_scan.py
+                        # (F3 07.12): marked fixtures are tagged there and
+                        # excluded from the gate here, same +/-1 window.
+                        window = " ".join(lines[max(0, idx - 2):idx + 1])
+                        if CANARY_MARKER_RE.search(window):
+                            continue
+                        self.results["phase5_security"]["passed"] = False
+                        self.results["phase5_security"]["errors"].append(
+                            f"{rel}:{idx}: Potential exposed secret or token detected"
+                        )
 
                 # 2. Python AST Security Check (Eval/Exec, shell=True injection)
                 if f.endswith(".py"):
@@ -745,10 +787,10 @@ class QuickVerifier:
     def run_phase11_doc_index_freshness(self) -> None:
         """Phase 11: SSoT doc line-index freshness gate (T10, 23.11).
 
-        A stale or missing doc_line_index.json is RED on purpose (no
-        auto-heal): the rebuild is an explicit act (doc_line_index.py
-        build), unlike the rules index which has an auto-heal compiler.
-        Absent script AND index = standalone mode -> skip (green).
+        R7 (W-PATH-AUDIT-1211, GO 11.12): upgraded from RED-on-purpose to
+        SELF-HEALING (the phase-8 rules-index precedent) — a stale index
+        is auto-rebuilt in-phase, the manual 'explicit act' contract is
+        retired. Absent script AND index = standalone mode -> skip (green).
         """
         self.results["phase11_doc_index"] = {
             "passed": True, "errors": [], "skipped": False}
@@ -766,11 +808,17 @@ class QuickVerifier:
             dli = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(dli)
             ok, msg = dli.verify_freshness(self.root_dir)
-            self.results["phase11_doc_index"]["message"] = msg
             if not ok:
-                self.results["phase11_doc_index"]["passed"] = False
-                self.results["phase11_doc_index"]["errors"].append(
-                    f"Doc line-index stale: {msg}")
+                dli.build_index(self.root_dir, out_path=index)
+                ok2, msg2 = dli.verify_freshness(self.root_dir)
+                self.results["phase11_doc_index"]["message"] = (
+                    f"{msg} -> {'AUTO-HEALED (rebuilt)' if ok2 else msg2}")
+                self.results["phase11_doc_index"]["passed"] = ok2
+                if not ok2:
+                    self.results["phase11_doc_index"]["errors"].append(
+                        f"Doc line-index stale and heal failed: {msg2}")
+            else:
+                self.results["phase11_doc_index"]["message"] = msg
         except (OSError, ValueError) as err:
             self.results["phase11_doc_index"]["passed"] = False
             self.results["phase11_doc_index"]["errors"].append(
@@ -780,10 +828,10 @@ class QuickVerifier:
     def run_phase12_code_index_freshness(self) -> None:
         """Phase 12: SSoT code symbol-index freshness gate (T10 ext, 25.11).
 
-        A stale or missing code_line_index.json is RED on purpose (no
-        auto-heal): the rebuild is an explicit act (code_line_index.py
-        build), mirroring the doc index contract (phase 11). Absent script
-        AND index = standalone mode -> skip (green).
+        R7 (W-PATH-AUDIT-1211, GO 11.12): upgraded from RED-on-purpose to
+        SELF-HEALING (the phase-8 rules-index precedent, phase 11 mirror)
+        — a stale index is auto-rebuilt in-phase. Absent script AND index
+        = standalone mode -> skip (green).
         """
         self.results["phase12_code_index"] = {
             "passed": True, "errors": [], "skipped": False}
@@ -801,15 +849,67 @@ class QuickVerifier:
             cli = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(cli)
             ok, msg = cli.verify_freshness(self.root_dir)
-            self.results["phase12_code_index"]["message"] = msg
             if not ok:
-                self.results["phase12_code_index"]["passed"] = False
-                self.results["phase12_code_index"]["errors"].append(
-                    f"Code symbol-index stale: {msg}")
+                cli.build_index(self.root_dir, out_path=index)
+                ok2, msg2 = cli.verify_freshness(self.root_dir)
+                self.results["phase12_code_index"]["message"] = (
+                    f"{msg} -> {'AUTO-HEALED (rebuilt)' if ok2 else msg2}")
+                self.results["phase12_code_index"]["passed"] = ok2
+                if not ok2:
+                    self.results["phase12_code_index"]["errors"].append(
+                        f"Code symbol-index stale and heal failed: {msg2}")
+            else:
+                self.results["phase12_code_index"]["message"] = msg
         except (OSError, ValueError) as err:
             self.results["phase12_code_index"]["passed"] = False
             self.results["phase12_code_index"]["errors"].append(
                 f"Code symbol-index check unavailable: "
+                f"{err.__class__.__name__}: {err}")
+
+    def run_phase13_metadata_freshness(self) -> None:
+        """Phase 13: governance-doc `updated:` frontmatter auto-bump
+        (W-PATH-AUDIT-1211 R8, 11.12; the phase-8 auto-compile precedent:
+        the pre-commit filter is the daily chain that keeps the declared
+        update dates honest). ROUTING.md `reviewed:` is report-only — a
+        semantic stamp is never auto-written (honesty invariant).
+        """
+        self.results["phase13_metadata"] = {
+            "passed": True, "errors": [], "skipped": False}
+        script = os.path.join(self.root_dir, "and_os", "bin",
+                              "metadata_freshness.py")
+        if not os.path.exists(script):
+            self.results["phase13_metadata"]["skipped"] = True
+            return
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                "metadata_freshness_under_verify", script)
+            mf = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mf)
+            report = mf.apply_bumps(self.root_dir)
+            parts = []
+            if report.get("bumped"):
+                parts.append("AUTO-BUMPED: " + ", ".join(
+                    e["file"] for e in report["bumped"]))
+            if report.get("review_overdue"):
+                parts.append("review overdue: " + ", ".join(
+                    e["file"] for e in report["review_overdue"]))
+            if not parts:
+                parts.append(f"fresh ({len(report.get('fresh', []))} docs)")
+            self.results["phase13_metadata"]["message"] = "; ".join(parts)
+            if report.get("unreadable") or report.get("missing_field"):
+                # a governance doc without the declared field is a real
+                # metadata defect (the phase exists to keep it honest)
+                self.results["phase13_metadata"]["passed"] = False
+                self.results["phase13_metadata"]["errors"].extend(
+                    report.get("unreadable", []))
+                self.results["phase13_metadata"]["errors"].extend(
+                    f"missing updated:/reviewed: field: {f}"
+                    for f in report.get("missing_field", []))
+        except (OSError, ValueError) as err:
+            self.results["phase13_metadata"]["passed"] = False
+            self.results["phase13_metadata"]["errors"].append(
+                f"Metadata freshness check unavailable: "
                 f"{err.__class__.__name__}: {err}")
 
     def verify(self) -> Dict[str, Any]:
@@ -829,6 +929,7 @@ class QuickVerifier:
         self.run_phase10_pycache()
         self.run_phase11_doc_index_freshness()
         self.run_phase12_code_index_freshness()
+        self.run_phase13_metadata_freshness()
 
         elapsed = round(time.time() - t0, 3)
 
@@ -839,10 +940,12 @@ class QuickVerifier:
             and self.results["phase4_tests"]["passed"]
             and self.results["phase5_security"]["passed"]
             and self.results["phase7_memory"]["passed"]
+            and self.results["phase8_rules"]["passed"]
             and self.results["phase9_port_map"]["passed"]
             and self.results["phase10_pycache"]["passed"]
             and self.results["phase11_doc_index"]["passed"]
             and self.results["phase12_code_index"]["passed"]
+            and self.results["phase13_metadata"]["passed"]
         )
 
         return {
@@ -896,6 +999,13 @@ def format_report(summary: Dict[str, Any]) -> str:
         p12_str = "🟢 PASS"
     else:
         p12_str = "🔴 FAIL"
+    p13 = res.get("phase13_metadata", {})
+    if p13.get("skipped"):
+        p13_str = "🟡 SKIP (standalone)"
+    elif p13.get("passed"):
+        p13_str = "🟢 PASS"
+    else:
+        p13_str = "🔴 FAIL"
 
     lines = [
         "┌─────────────────────────────────────────────────────────────┐",
@@ -917,6 +1027,7 @@ def format_report(summary: Dict[str, Any]) -> str:
         f"│  Phase 10: Bytecode Sweep  : {p10_str:<32} │",
         f"│  Phase 11: Doc Index Fresh : {p11_str:<32} │",
         f"│  Phase 12: Code Index Fresh: {p12_str:<32} │",
+        f"│  Phase 13: Metadata Fresh  : {p13_str:<32} │",
         "└─────────────────────────────────────────────────────────────┘"
     ]
 

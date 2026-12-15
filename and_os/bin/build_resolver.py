@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 build_resolver.py — Autonomous build-error resolver with minimal diffs (Minimal Diffs).
-AnD os v1.7.0 — Island 8 (Kernel & Compiler) <-> Island 7 & 9 (CG & Xcode/Swift Engine).
+AnD os v1.10.0 — Island 8 (Kernel & Compiler) <-> Island 7 & 9 (CG & Xcode/Swift Engine).
 
 Minimal Diffs principle:
 1. Architectural refactoring is forbidden when a build breaks.

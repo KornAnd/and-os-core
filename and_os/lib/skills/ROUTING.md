@@ -83,7 +83,7 @@ When an objective demands orchestration across multiple skills, adhere to establ
 ### 2. Studio Production Management Pipeline
 ```
 [Production task tracker data / Weekly milestone quota]
-       │
+       │  ➔ Data: ftrack CSV (remote) | the LOCAL kernel snapshot ~/.pulsar_cache/tracker/snapshot.json (and_os/opt/tracker — the CHBS production truth; read-only 0-network channel; registry: Nero/pulsar/INDEX.md row 6)
        ▼
 1. ftrack-sync (CSV export ➔ local parser ➔ shot/asset/latency analytical delta)
        │  ➔ Artifact: Nero/work/<project>/ftrack_status_*.md
@@ -193,6 +193,27 @@ Task Received
 ```
 
 ---
+
+## Capability-Failure Fallback Ladder (added 09.12, post-OCR incident)
+
+A direct tool/model failure ("cannot read image", "format unsupported",
+"no such tool") is **NOT a task blocker — it is a routing signal**. Rule №0.5
+applies WITH FULL FORCE at the failure moment (the most common miss: the
+capability error short-circuits the skill check). Before reporting ANY
+limitation to the user, run the ladder:
+
+1. **`document-hub`** — the universal file gateway, the FIRST stop for any
+   file-reading failure: `doc_analyze.py <file> --ocr` (PNG/JPG, tesseract
+   rus+eng), `--pages`/`--tables` (PDF), `--sheet` (XLSX), Google Sheets via
+   `export?format=xlsx`; `convert_doc.py` for Markdown normalization.
+2. **`sys_cli find "<capability>"`** — Pre-flight memory: known pitfalls and
+   verified solutions (e.g. the `capability-failure-fallback-ladder` entry).
+3. Only THEN report the limitation — and only WITH the evidence that steps
+   1–2 were attempted (Rule №61: the report carries the physical log).
+
+The incident: 09.12 — "the model cannot read images" was reported without
+the skill check; Andrei's correction → the screenshot OCR'd via ONE command
+(`doc_analyze.py --ocr`). The ladder is the standing fix.
 
 ## Anti-Triggers & Invariants
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-skill_bus.py — Microkernel Skill Bus & Interop Engine (AnD os v1.7.0)
+skill_bus.py — Microkernel Skill Bus & Interop Engine (AnD os v1.10.0)
 Universal gateway for all system skills:
   - inspect: zero-token architecture summary and bindings introspection
   - run: uniform execution of skill engine scripts with telemetry logging
@@ -265,7 +265,7 @@ def pipe_skills(producer_name: str, consumer_name: str, initial_args: List[str])
     return c_res.returncode
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Microkernel Skill Bus (AnD os v1.7.0)")
+    parser = argparse.ArgumentParser(description="Microkernel Skill Bus (AnD os v1.10.0)")
     subparsers = parser.add_subparsers(dest="action", help="Action to perform")
 
     # list

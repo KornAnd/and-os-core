@@ -105,7 +105,13 @@ class DevSubsystem(BaseSubsystem):
                 "architect": "architect_engine.py"
             }
             if args.utility == "kot-sync":
-                pulsar_kot = "./pulsar/kot_gantt"
+                # F-M4 (13.12 system audit): the pulsar gantt paths were
+                # hardcoded ~. Resolved via root_config (SSoT:
+                # PULSAR_ROOT env + canonical home mount), home fallback.
+                from and_os.lib.core.root_config import resolve_pulsar_root
+                _pulsar = resolve_pulsar_root() or os.path.expanduser(
+                    "./pulsar")
+                pulsar_kot = os.path.join(_pulsar, "kot_gantt")
                 print("🔄 [KOT GANTT] The actualization of the data and the build of the index.html...")
                 res1 = subprocess.run([sys.executable, f"{pulsar_kot}/build_data.py"], capture_output=True, text=True)
                 print(res1.stdout, end="")
@@ -116,7 +122,11 @@ class DevSubsystem(BaseSubsystem):
                 auto_log_telemetry("Kot Gantt data sync", skill="sys.tools")
                 return 0
             elif args.utility == "mars-sync":
-                pulsar_mars = "./pulsar/mars_gantt"
+                # F-M4: root_config SSoT resolution (see kot-sync above).
+                from and_os.lib.core.root_config import resolve_pulsar_root
+                _pulsar = resolve_pulsar_root() or os.path.expanduser(
+                    "./pulsar")
+                pulsar_mars = os.path.join(_pulsar, "mars_gantt")
                 print("🚀 [MARS GANTT] The actualization of the data and the build of the index.html...")
                 res1 = subprocess.run([sys.executable, f"{pulsar_mars}/build_data.py"], capture_output=True, text=True)
                 print(res1.stdout, end="")
@@ -179,10 +189,10 @@ class DevSubsystem(BaseSubsystem):
                 if not result["ok"]:
                     for err in result["errors"]:
                         sys.stderr.write(f"   [ERROR] {err}\n")
-                    print(f"⚠️ The release v{args.version} was recorded, but the post-release integrity verify FAILED.")
-                    auto_log_telemetry(f"Release bump: v{args.version} (verify FAIL)", skill="sys.release")
+                    print(f"⚠️ The release v{args.version} was recorded, but a post-release step FAILED (code parity / security baseline / integrity verify / full suite — see errors above).")
+                    auto_log_telemetry(f"Release bump: v{args.version} (post-release FAIL)", skill="sys.release")
                     return 1
-                print(f"🎉 The release v{args.version} was fixed: canonical + projection + ledger, integrity verified.")
+                print(f"🎉 The release v{args.version} was fixed: canonical + projection + ledger + code parity + baseline, integrity + FULL SUITE verified (T12 item 5).")
                 print(f"   • Essence: {args.summary}")
                 print(f"   • Changes: {len(args.changes)}")
                 auto_log_telemetry(f"Release bump: v{args.version}", skill="sys.release")

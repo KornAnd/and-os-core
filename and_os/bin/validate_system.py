@@ -7,6 +7,9 @@ Health Grid architecture (Ring 0 - Ring 4):
   - Ring 1: LinkProbe (vault-wide wikilink dead-link gate, fingerprint-cached, R-2 20.11)
   - Ring 2: ContractProbe (CLI AST contracts, rule consistency, IPC schemas)
   - Ring 2: RulesProbe (rules corpus integrity: stubs, dedup, SSoT counters, T0 mapping)
+  - Ring 2.13: EnforcementProbe (L2 enforcement surface: fs_map_guard plugin + island roots, R-EN5 11.12)
+  - Ring 2.14: MapsFreshnessProbe (CONTEXT.md map freshness, advisory, R5 11.12)
+  - Ring 3.6: RoutingEvalProbe (objective skill-routing accuracy from the cached clean-room eval, F1 fix 12.12)
   - Ring 3: ManifestProbe (kernel manifests, security, Air-Gap, DEV_PROTOCOL)
   - Ring 3.5: SkillProbe (parallel SOS audit of the 50 skills)
   - Ring 4: RuntimeProbe (live runtime, LaunchAgents ports, disk fuse)
@@ -68,8 +71,12 @@ from and_os.lib.health_grid.rules_probe import RulesProbe
 from and_os.lib.health_grid.link_probe import LinkProbe
 from and_os.lib.health_grid.task_verify_probe import TaskVerifyProbe
 from and_os.lib.health_grid.path_liveness_probe import PathLivenessProbe
+from and_os.lib.health_grid.pii_probe import PiiProbe
 from and_os.lib.health_grid.adherence_probe import AdherenceProbe
 from and_os.lib.health_grid.session_quality_probe import SessionQualityProbe
+from and_os.lib.health_grid.enforcement_probe import EnforcementProbe
+from and_os.lib.health_grid.maps_freshness_probe import MapsFreshnessProbe
+from and_os.lib.health_grid.routing_eval_probe import RoutingEvalProbe
 
 
 def run_full_grid_audit(
@@ -109,6 +116,10 @@ def run_full_grid_audit(
         ("adherence", AdherenceProbe),
         ("session_quality", SessionQualityProbe),
         ("path_liveness", PathLivenessProbe),
+        ("pii", PiiProbe),
+        ("enforcement", EnforcementProbe),
+        ("maps_freshness", MapsFreshnessProbe),
+        ("routing_eval", RoutingEvalProbe),
     ]
 
     results = {}
@@ -254,7 +265,7 @@ def _force_exit_on_timeouts(report: dict) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AnD os v1.7.0 Health Grid System Auditor")
+    parser = argparse.ArgumentParser(description="AnD os v1.10.0 Health Grid System Auditor")
     parser.add_argument("--fix", action="store_true", help="Automatic elimination of the found defects")
     parser.add_argument("--compact", "-c", action="store_true", help="Token-efficient express summary (1 line)")
     parser.add_argument("--json", action="store_true", help="JSON format output")
@@ -277,7 +288,7 @@ def main() -> int:
             from and_os.lib.core.root_config import get_system_version
             ver_str = f"v{get_system_version()}"
         except Exception:
-            ver_str = "v1.7.0"
+            ver_str = "v1.10.0"
         if args.read_only:
             mode_str = "READ-ONLY AUDIT (C-07)"
         elif args.fix:

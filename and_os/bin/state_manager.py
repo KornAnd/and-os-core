@@ -69,13 +69,46 @@ def load_states():
     try:
         with open(STATE_CACHE_PATH, "r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except Exception as e:
+        # K-H7 (13.12 kernel audit): a corrupt state file must NOT be silently
+        # replaced with synthetic DEFAULT_STATES (Truth-in-State / Rule #61 —
+        # the audit's ST-1 "no backup or quarantine"). Quarantine it for
+        # forensics + warn loudly, then serve the defaults so callers do not
+        # crash — but the operator SEES the corruption.
+        sys.stderr.write(
+            f"[state_manager] WARNING: {STATE_CACHE_PATH} is corrupt "
+            f"({type(e).__name__}: {e}) — quarantined to .corrupt, serving "
+            f"DEFAULT_STATES (synthetic; the real state is in .corrupt)\n")
+        try:
+            os.replace(STATE_CACHE_PATH, STATE_CACHE_PATH + ".corrupt")
+        except OSError:
+            pass
         return DEFAULT_STATES
 
 def save_states(states):
+    """K-H7 (13.12 kernel audit): ATOMIC write (temp + fsync + os.replace).
+    The pre-fix plain open("w") + json.dump truncated the file on a crash
+    mid-write, and the next load/RMW then overwrote it — destroying all
+    cached domain state (the ST-1 corruption chain). The temp-swap is
+    atomic on POSIX (mirrors vault_safe_io / state.save_states)."""
     os.makedirs(os.path.dirname(STATE_CACHE_PATH), exist_ok=True)
-    with open(STATE_CACHE_PATH, "w", encoding="utf-8") as f:
-        json.dump(states, f, ensure_ascii=False, indent=2)
+    temp_path = f"{STATE_CACHE_PATH}.tmp_{os.getpid()}"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(states, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, STATE_CACHE_PATH)
+    except Exception:
+        # clean the temp on ANY failure (OSError disk-full, TypeError
+        # non-serializable, ...) — the original is never touched (atomic),
+        # and the error is re-raised (never silent).
+        if os.path.exists(temp_path):
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+        raise
 
 def extract_frontmatter(file_path):
     if not os.path.exists(file_path):

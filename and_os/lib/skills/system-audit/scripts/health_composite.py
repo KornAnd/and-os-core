@@ -184,10 +184,16 @@ def append_history(path: str, row: dict) -> None:
 
 
 def read_history(path: str) -> List[dict]:
-    """Parses the JSONL history; malformed lines are skipped, not fatal."""
+    """Parses the JSONL history; malformed lines are skipped, not fatal.
+
+    B-F4 (13.12 system audit): the skip used to be silent — the composite
+    health score could be computed over silently truncated data (the
+    auditing tool not noticing its own data loss). The malformed count is
+    now reported loudly (one aggregated warning, not per-line noise)."""
     if not os.path.exists(path):
         return []
     rows = []
+    malformed = 0
     with open(path, "r", encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
@@ -196,7 +202,12 @@ def read_history(path: str) -> List[dict]:
             try:
                 rows.append(json.loads(line))
             except (ValueError, TypeError):
-                continue
+                malformed += 1
+    if malformed:
+        sys.stderr.write(
+            f"[health_composite] WARNING: {malformed} malformed history "
+            f"line(s) skipped in {path} — the composite score below is "
+            f"computed over {len(rows)} parsed row(s), data loss is visible\n")
     return rows
 
 

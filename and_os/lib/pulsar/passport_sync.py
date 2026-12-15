@@ -11,7 +11,11 @@ from and_os.lib.pulsar.inspector import PulsarInspector
 
 
 class PulsarPassportSync:
-    DEFAULT_VAULT = Path(".")
+    # F-M (13.12 system audit): hardcoded ~ -> env override +
+    # home-relative canonical (the same AND_VAULT_ROOT/AND_ROOT contract as
+    # root_config; no username, no import-time crash risk for a class attr).
+    DEFAULT_VAULT = Path(os.getenv("AND_VAULT_ROOT") or os.getenv("AND_ROOT")
+                         or Path.home() / "Documents" / "Obsidian Vault")
 
     def __init__(self, vault_root: Path = None, inspector: PulsarInspector = None):
         self.vault_root = vault_root or self.DEFAULT_VAULT
@@ -54,7 +58,7 @@ class PulsarPassportSync:
     def _render_passport(self, app: Dict[str, Any]) -> str:
         """Renders canonical markdown passport with Obsidian Base compatibility."""
         port_yaml = f"port: {app['port']}\n" if app["port"] else "port: null\n"
-        port_display = f"`http://localhost:{app['port']}`" if app["port"] else "— (Standalone process)"
+        port_display = f"`http://localhost:{app['port']}`" if app["port"] else ("— (in-process plugin, no port)" if "Plugin" in app["category"] else "— (Standalone process)")
 
         return f"""---
 title: "{app['name']}"

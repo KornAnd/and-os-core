@@ -1,6 +1,6 @@
 """
 dod_probe.py — Ring 5: Definition of Done (DoD) Quality & Secret Leak Gate.
-AnD os v1.7.0 — Continuous Verification Loop.
+AnD os v1.10.0 — Continuous Verification Loop.
 
 Covers:
   - Phase 5 Secret Leak Scan: Validates absence of API keys ('sk-', 'ghp_', 'AKIA') in code.
@@ -56,6 +56,13 @@ SECRET_PATTERNS = [
     (re.compile(r'AKIA[0-9A-Z]{16}'), "AWS Access Key ID")
 ]
 
+# Self-canary marker (SSoT: and_os/lib/skills/system-audit/scripts/
+# security_scan.py CANARY_MARKER_RE; F3 07.12 parity). A secret-looking
+# literal marked this way (matched line or +/-1) is a test fixture: the
+# deep scan still detects and tags it, but this probe must not fail on it
+# (D1 17.11 - a token trips every gate IDENTICALLY, fixtures included).
+CANARY_MARKER_RE = re.compile(r"(?i)self-test canary|canary-fixture")
+
 class DoDProbe:
     @staticmethod
     def run(vault_root: str, fix: bool = False, verbose: bool = True) -> BaseProbeResult:
@@ -71,8 +78,20 @@ class DoDProbe:
                     try:
                         with open(fpath, "r", encoding="utf-8", errors="ignore") as code_file:
                             content = code_file.read()
+                            file_lines = content.splitlines()
                             for pat, desc in SECRET_PATTERNS:
-                                if pat.search(content):
+                                for idx, line in enumerate(file_lines, 1):
+                                    if not pat.search(line):
+                                        continue
+                                    # Canary marker parity with
+                                    # security_scan.py (F3 07.12): marked
+                                    # fixtures are tagged there and
+                                    # excluded here, same +/-1 window.
+                                    window = " ".join(
+                                        file_lines[max(0, idx - 2):idx + 1]
+                                    )
+                                    if CANARY_MARKER_RE.search(window):
+                                        continue
                                     issues += 1
                                     rel_p = os.path.relpath(fpath, vault_root)
                                     result.errors.append(f"Security Alert: {desc} found in {rel_p}")

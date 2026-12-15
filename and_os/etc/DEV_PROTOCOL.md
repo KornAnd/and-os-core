@@ -76,7 +76,7 @@ Debugging proceeds strictly through 9 deterministic steps. Guesswork and randomi
 ```
 
 > [!CAUTION]
-> ### 🛑 Hard Stop-on-3 Circuit Breaker
+> ### 🛑 Hard Stop-on-3 Circuit Breaker (canonical loop rule: #75 — 2-Attempt Loop Breaker, T0; «Stop-on-3» means halt AT the 3rd attempt, not after 3 failures)
 > 1. If **2 consecutive remediation attempts fail** for the same issue or feature, the 3rd attempt is a hard STOP line.
 > 2. The agent is **CATEGORICALLY FORBIDDEN** from cycling through random tweaks, escalating privileges, accessing private APIs, or resetting system services.
 > 3. Upon reaching Stop-on-3, the agent **MUST immediately halt tool execution** and present a structured stop-report:

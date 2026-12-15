@@ -1,6 +1,6 @@
 """
 Production Entity Contracts & Data Schemas
-AnD os v1.7.0 — Island 2: 3D Pipeline Core (Schema-First Contract Standard)
+AnD os v1.10.0 — Island 2: 3D Pipeline Core (Schema-First Contract Standard)
 """
 
 from dataclasses import dataclass, field
@@ -39,7 +39,13 @@ class AssetSpec:
     description: str = ""
 
     def with_status(self, new_status: EntityStatus) -> "AssetSpec":
-        """Returns a new immutable AssetSpec with updated lifecycle status."""
+        """Returns a new immutable AssetSpec with updated lifecycle status.
+
+        C-4 (13.12 kernel audit) honesty note: this transition NEVER bumps
+        `version` — by design, status and version are orthogonal axes. A
+        version bump is an explicit `replace(asset, version=asset.version+1)`
+        (or a fresh AssetSpec); consumers must not expect version churn here.
+        """
         return AssetSpec(
             id=self.id,
             category=self.category,

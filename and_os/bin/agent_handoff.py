@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
 agent_handoff.py - Validator and Generator for AnD os Subagent Handoff Protocol.
-Ensures zero-context loss during inter-agent transitions conforming to AGENT_HANDOFF_SPEC.md.
+Validates a handoff document's structure against AGENT_HANDOFF_SPEC.md (it
+checks the document; whether no context is lost across the inter-agent
+transition is the agents' behavioural property, not something a structural
+validator can ensure).
 """
 
 import os
@@ -58,7 +61,7 @@ def main():
 
         res = validate_handoff_content(content)
         if res["valid"]:
-            print(f"🟢 HANDOFF VALID: document '{args.file}' is 100% compliant with the canonical spec.")
+            print(f"🟢 HANDOFF VALID: document '{args.file}' passes the structural check against the canonical spec.")
             sys.exit(0)
         else:
             print(f"🔴 HANDOFF INVALID: defects found in the document:")

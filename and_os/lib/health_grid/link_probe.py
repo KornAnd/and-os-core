@@ -1,6 +1,6 @@
 """
 link_probe.py — Ring 1: Link Integrity (vault-wide wikilink dead-link gate).
-AnD os v1.7.0 (R-2, 20.11).
+AnD os v1.10.0 (R-2, 20.11).
 
 Closes the coverage gap measured by the Agent Journey Efficiency Audit
 (20.11): the Grid passed 10/10 while 20 wikilinks in active docs pointed

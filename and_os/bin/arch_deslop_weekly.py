@@ -210,7 +210,7 @@ def write_report(root: Path, raw: str, prod: List[str], noise: int,
         "`var/` (dev_snapshots/vault_shadow copies; the port has no exclude "
         "config - kept in the raw dump, not frozen per C3).",
         "",
-        f"Raw dump: `~/.and_os/var/cache/{RAW_CACHE_REL}`",
+        f"Raw dump: `~/.and_os/{RAW_CACHE_REL}`",
         "",
     ]
     report = root / REPORT_REL

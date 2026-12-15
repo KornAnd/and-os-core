@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 bootstrap_system.py — Zero-Touch System Bootstrap & Platform Provisioning Engine.
-AnD os v1.7.0 (Rule №48: Zero-Cost Cross-Platform Unix Compatibility).
+AnD os v1.10.0 (Rule №48: Zero-Cost Cross-Platform Unix Compatibility).
 
 Automated script for deploying and migrating the operating system to a new computer (macOS / Linux / Windows).
 Checks:
@@ -126,6 +126,60 @@ def repair_symlinks() -> dict:
                     sys.stderr.write(f"[bootstrap_system] Warning creating symlink {target_link}: {e}\n")
     return {"restored": restored}
 
+def ensure_retention_channel_dirs(vault_root: str = None) -> dict:
+    """Idempotently create the parent dirs of every registered data channel.
+
+    etc/var_retention.json registers ~150 channel paths (Rule #72); their
+    parent dirs are runtime state — empty dirs are untracked by git, so a
+    fresh clone fails the data-growth resolvability gate (12.12: 17 dirs
+    had to be created by hand after the full-suite cleanup). This is the
+    bootstrap counterpart: read the registry, expand ~ and vault-relative
+    paths, cut glob/brace suffixes, mkdir the parents. Never deletes,
+    never overwrites; a missing/unparseable registry is reported, not
+    fatal (bootstrap is a readiness check, not a gate).
+    """
+    result = {"created": 0, "checked": 0, "errors": []}
+    if vault_root is None:
+        vault_root = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", ".."))
+    reg_path = os.path.join(vault_root, "and_os", "etc", "var_retention.json")
+    if not os.path.exists(reg_path):
+        result["errors"].append(f"registry not found: {reg_path}")
+        return result
+    try:
+        with open(reg_path, "r", encoding="utf-8") as fh:
+            registry = json.load(fh)
+    except (OSError, ValueError) as err:
+        result["errors"].append(f"registry unreadable: {err}")
+        return result
+    for channel in registry.get("channels", []):
+        path_field = str(channel.get("path", ""))
+        for part in [p for p in path_field.split(",") if p.strip()]:
+            part = part.strip()
+            result["checked"] += 1
+            if part.startswith("~"):
+                part = os.path.expanduser(part)
+            elif not part.startswith("/"):
+                part = os.path.join(vault_root, part)
+            for i, ch in enumerate(part):
+                if ch in "*{":
+                    part = part[:i]
+                    break
+            base = part.rstrip("/")
+            if not base or os.path.exists(base):
+                continue
+            parent = os.path.dirname(base)
+            if not parent:
+                continue
+            try:
+                if not os.path.isdir(parent):
+                    os.makedirs(parent, exist_ok=True)
+                    result["created"] += 1
+            except OSError as err:
+                result["errors"].append(f"mkdir {parent}: {err}")
+    return result
+
+
 def run_bootstrap(install_mode=False, json_mode=False) -> None:
     plat = get_platform_info()
     runtimes = check_runtimes()
@@ -146,6 +200,7 @@ def run_bootstrap(install_mode=False, json_mode=False) -> None:
         pkgs = check_python_packages()
 
     symlinks = repair_symlinks()
+    channel_dirs = ensure_retention_channel_dirs()
 
     report = {
         "platform": plat,
@@ -157,6 +212,7 @@ def run_bootstrap(install_mode=False, json_mode=False) -> None:
             "missing_list": pkgs["missing"]
         },
         "symlinks": symlinks,
+        "channel_dirs": channel_dirs,
         "install_log": install_log,
         "system_ready": len(pkgs["missing"]) == 0 and runtimes["python"]["meets_minimum"]
     }
@@ -164,7 +220,7 @@ def run_bootstrap(install_mode=False, json_mode=False) -> None:
     if json_mode:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
-        print("=== 🚀 AnD os v1.7.0 SYSTEM BOOTSTRAP & PORTABILITY CHECK ===")
+        print("=== 🚀 AnD os v1.10.0 SYSTEM BOOTSTRAP & PORTABILITY CHECK ===")
         print(f"💻 Platform: {plat['os']} {plat['release']} ({plat['arch']})")
         print(f"🐍 Python: {runtimes['python']['version']} ({'✅ >=3.11' if runtimes['python']['meets_minimum'] else '❌ >=3.11 required'})")
         print(f"🟢 Node.js: {runtimes['node']['version'] or '⚠️ Not found (recommended for Pulsar/Terminal)'}")
@@ -179,6 +235,11 @@ def run_bootstrap(install_mode=False, json_mode=False) -> None:
         else:
             print("✅ All 52 system Python libraries are installed and ready.")
         print(f"🔗 Skill symlinks (.opencode/skills/): checked (restored: {symlinks['restored']}).")
+        cd = channel_dirs
+        cd_status = f"created: {cd['created']}, checked paths: {cd['checked']}"
+        if cd["errors"]:
+            cd_status += f" | ⚠️ {len(cd['errors'])} error(s): {cd['errors'][0][:80]}"
+        print(f"📁 Retention channel dirs (var_retention.json): {cd_status}.")
         print("------------------------------------------------------------")
         print(f"RESULT: {'🟢 SYSTEM 100% READY TO RUN ON THIS COMPUTER' if report['system_ready'] else '🟡 DEPENDENCY INSTALLATION REQUIRED'}")
         print("============================================================")

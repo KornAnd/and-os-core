@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """
-vault_guard_hook.py — Hardware-Level PreToolUse Governance Hook.
-Implements Dual-Speed Governance (Rule #19 Invariant):
+vault_guard_hook.py — [RETIRED 21.11 — NOT REGISTERED ANYWHERE] PreToolUse
+Governance Hook (historical L4 layer; the "Hardware-Level" label in old
+docs referred to this file — W-PATH-AUDIT-1211 R-EN4 corrected the claim).
+
+RETIRED STATUS: not registered in any live harness (Gemini hooks.json
+enabled:false; sys_cli hooks reports "Gemini legacy gate (retired 21.11)
+DISABLED"). Live Rule #19 enforcement layers: L2 — fs_map_guard MCP plugin
+(island roots, ask->deny fail-closed) + native OpenCode permissions (island
+rules + R4 secret deny). Load-health probe for L2: sys_cli preflight /
+health_grid (R-EN5). Kept for provenance only; do not wire it up without
+an explicit the operator decision (Rule #41).
+
+Original design (Dual-Speed Governance, Rule #19 Invariant):
 - Fast-Track (Core, Skills, System Manifests, External Projects): Allowed natively for 100% speed and token efficiency.
-- Vault Guard (User Knowledge Islands: Nero/, Product/, Story/, Ta-Bu/, Book/, Clippings/, Tasks/):
+- Vault Guard (User Knowledge Islands — the canonical list is and_os/etc/islands_registry.json; the PROTECTED_ISLANDS tuple below stays in parity via tests/test_islands_registry_parity.py):
   - New files via write_to_file: Allowed.
   - In-place modifications via replace_file_content: Blocked with constructive AST guidance.
 """
@@ -63,6 +74,8 @@ PROTECTED_ISLANDS = (
     os.path.join(VAULT_ROOT, "Industry/"),
     os.path.join(VAULT_ROOT, "Tasks/"),
     os.path.join(VAULT_ROOT, "Studio/"),
+    os.path.join(VAULT_ROOT, "CG_core/"),
+    os.path.join(VAULT_ROOT, "Tags/"),
 )
 
 # Fact Registries (Data Entities): Direct manual writes by models are strictly forbidden.
@@ -179,8 +192,21 @@ def main():
         result = evaluate_tool_request(payload)
         print(json.dumps(result, ensure_ascii=False))
     except Exception as e:
-        # Fail-safe: In case of unexpected error, allow tool execution to prevent IDE lockup
-        print(json.dumps({"decision": "allow", "reason": f"Hook exception fallback: {e}"}))
+        # FAIL-OPEN BY DESIGN (documented decision, 22.11 governance): on an
+        # unexpected hook error the tool call is ALLOWED to prevent an IDE
+        # lockup. The hook guards zone governance heuristics; the hard
+        # mutation boundary remains the MCP vault-guard / permissions layer.
+        # F-HIGH (13.12 system audit): the pre-fix comment labeled this
+        # "Fail-safe" — a mismatch (fail-open is the OPPOSITE of fail-safe)
+        # and the degradation was silent (JSON field only, no log). The
+        # fallback is now LOUD on stderr: a degraded hook is observable in
+        # every caller log, and the label states the real contract.
+        sys.stderr.write(
+            f"[vault_guard_hook] WARNING: hook error ({type(e).__name__}: {e})"
+            f" — FAIL-OPEN fallback: tool call ALLOWED (IDE-lockup guard);"
+            f" the zone gate was NOT evaluated for this call.\n")
+        print(json.dumps({"decision": "allow",
+                          "reason": f"Hook exception fallback (fail-open by design): {e}"}))
 
 
 if __name__ == "__main__":
